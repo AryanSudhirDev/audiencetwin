@@ -87,6 +87,7 @@ pub fn router(state: AppState) -> Router {
         .route("/branches/:bid", get(branch_status))
         .route("/branches/:bid", delete(delete_branch))
         .route("/branches/:bid/agents", get(branch_agents))
+        .route("/branches/:bid/audience", get(audience_estimate))
         .route("/branches/:bid/chatter", post(branch_chatter))
         .route("/branches/:bid/poll", post(branch_poll))
         .route("/branches/:bid/test-message", post(test_message))
@@ -418,7 +419,11 @@ async fn branch_agents(State(st): State<AppState>, Path(bid): Path<String>, Quer
         Some(x) => x,
         None => return (StatusCode::NOT_FOUND, Json(json!({"error":"branch not found"}))).into_response(),
     };
-    let filt = parse_filter(q.filter.as_deref());
+    let filt = match parse_filter(q.filter.as_deref()) {
+        Ok(f) => f,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    };
+    let cutoffs = ctx.population.income_cutoffs;
     let e = bs.engine.lock().unwrap();
     let limit = q.limit.clamp(1, 5000);
     let mut out = Vec::new();
@@ -428,7 +433,7 @@ async fn branch_agents(State(st): State<AppState>, Path(bid): Path<String>, Quer
             Some(a) => a,
             None => continue, // born agents have no static persona record
         };
-        if !filter_matches(agent, &filt) {
+        if !crate::audience::matches(agent, &cutoffs, &filt) {
             continue;
         }
         matched += 1;
@@ -450,6 +455,11 @@ async fn branch_agents(State(st): State<AppState>, Path(bid): Path<String>, Quer
             "age": agent.rec.age,
             "race_eth": agent.rec.race_eth(),
             "educ": agent.rec.educ(),
+            "sex": if agent.rec.sex == 1 { "male" } else { "female" },
+            "tenure": if agent.homeowner { "own" } else { "rent" },
+            "occupation": agent.occupation,
+            "interests": agent.life.hobbies,
+            "interest_keys": agent.life.hobby_keys,
             "values": agent.values,
         }));
     }
@@ -460,6 +470,60 @@ async fn branch_agents(State(st): State<AppState>, Path(bid): Path<String>, Quer
         "count": out.len(),
         "agents": out,
     })).into_response()
+}
+
+#[derive(Deserialize)]
+struct AudienceQuery {
+    #[serde(default)]
+    filter: Option<String>,
+}
+
+/// Live audience reach estimate — pure code, no LLM. Powers the audience builder's
+/// counter: how many (weighted) people the current filter selects, plus a coarse
+/// demographic profile of exactly who they are.
+async fn audience_estimate(State(st): State<AppState>, Path(bid): Path<String>, Query(q): Query<AudienceQuery>) -> impl IntoResponse {
+    let (ctx, _bs) = match find_branch(&st, &bid) {
+        Some(x) => x,
+        None => return (StatusCode::NOT_FOUND, Json(json!({"error":"branch not found"}))).into_response(),
+    };
+    let filt = match parse_filter(q.filter.as_deref()) {
+        Ok(f) => f,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    };
+    let cutoffs = ctx.population.income_cutoffs;
+    let total_w: f64 = ctx.population.agents.iter().map(|a| a.weight()).sum();
+    let mut matched = 0usize;
+    let mut reach = 0.0f64;
+    let mut profile: HashMap<&'static str, HashMap<String, f64>> = HashMap::new();
+    for a in ctx.population.agents.iter() {
+        if !crate::audience::matches(a, &cutoffs, &filt) {
+            continue;
+        }
+        matched += 1;
+        let w = a.weight();
+        reach += w;
+        *profile.entry("age_band").or_default().entry(a.rec.age_band().to_string()).or_insert(0.0) += w;
+        *profile.entry("income_q").or_default().entry(format!("q{}", a.income_quintile(&cutoffs))).or_insert(0.0) += w;
+        *profile.entry("tenure").or_default().entry(if a.homeowner { "own".into() } else { "rent".into() }).or_insert(0.0) += w;
+    }
+    for dist in profile.values_mut() {
+        let t: f64 = dist.values().sum();
+        if t > 0.0 {
+            for v in dist.values_mut() {
+                *v /= t;
+            }
+        }
+    }
+    Json(json!({
+        "branch_id": bid,
+        "filter": q.filter.unwrap_or_default(),
+        "matched": matched,
+        "n_agents": ctx.population.agents.len(),
+        "weighted_reach": reach,
+        "share_of_population": if total_w > 0.0 { reach / total_w } else { 0.0 },
+        "profile": profile,
+    }))
+    .into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -514,6 +578,9 @@ async fn test_message(State(st): State<AppState>, Path(bid): Path<String>, Json(
     if message.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({"error":"message required"}))).into_response();
     }
+    if let Some(e) = bad_audience(&req) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
+    }
     let poll = consumer_poll(&req, &message);
     match st.engine.run_poll(&ctx.population, &poll).await {
         Ok(res) => {
@@ -548,6 +615,9 @@ async fn ab_test(State(st): State<AppState>, Path(bid): Path<String>, Json(req):
         .unwrap_or_default();
     if variants.len() < 2 || variants.len() > 5 {
         return (StatusCode::BAD_REQUEST, Json(json!({"error":"variants must be 2-5 non-empty strings"}))).into_response();
+    }
+    if let Some(e) = bad_audience(&req) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
     }
     let futs = variants.iter().map(|v| {
         let poll = consumer_poll(&req, v);
@@ -687,7 +757,17 @@ fn variant_label(i: usize) -> String {
     char::from(b'A' + (i as u8).min(25)).to_string()
 }
 
+/// Validate a request's optional `audience` filter up-front so a typo'd key is a
+/// 400 with the valid-key list, not a 502 from deep inside the poll.
+fn bad_audience(req: &Value) -> Option<String> {
+    match req.get("audience").and_then(|x| x.as_str()).map(str::trim) {
+        Some(s) if !s.is_empty() => crate::audience::parse(s).err(),
+        _ => None,
+    }
+}
+
 /// Build a Consumer-framing Poll from a test-message / ab-test request body.
+/// `audience` (a filter string) and `brief` (structured campaign context) ride along.
 fn consumer_poll(req: &Value, message: &str) -> Poll {
     Poll {
         question: message.to_string(),
@@ -710,6 +790,8 @@ fn consumer_poll(req: &Value, message: &str) -> Poll {
             as_of_date: String::new(),
         }),
         options: Vec::new(),
+        audience: req.get("audience").and_then(|x| x.as_str()).map(|s| s.to_string()),
+        brief: req.get("brief").cloned().and_then(|b| serde_json::from_value(b).ok()),
     }
 }
 
@@ -733,6 +815,8 @@ async fn predict_market(State(st): State<AppState>, Path(bid): Path<String>, Jso
         population: None,
         event: None,
         options: Vec::new(),
+        audience: None,
+        brief: None,
     };
     match st.engine.run_poll(&ctx.population, &poll).await {
         Ok(res) => Json(json!({
@@ -844,41 +928,16 @@ fn poll_from_json(req: &Value) -> Result<Poll, String> {
         population: req.get("population").and_then(|x| x.as_str()).map(|s| s.to_string()),
         event,
         options,
+        audience: req.get("audience").and_then(|x| x.as_str()).map(|s| s.to_string()),
+        brief: req.get("brief").cloned().and_then(|b| serde_json::from_value(b).ok()),
     })
 }
 
-#[derive(Default)]
-struct Filter {
-    pairs: Vec<(String, String)>,
-}
-fn parse_filter(s: Option<&str>) -> Filter {
-    let mut f = Filter::default();
-    if let Some(s) = s {
-        for part in s.split([',', '&']) {
-            if let Some((k, v)) = part.split_once(['=', ':']) {
-                f.pairs.push((k.trim().to_string(), v.trim().to_string()));
-            }
-        }
+fn parse_filter(s: Option<&str>) -> Result<crate::audience::Filter, String> {
+    match s {
+        Some(s) => crate::audience::parse(s),
+        None => Ok(crate::audience::Filter::default()),
     }
-    f
-}
-fn filter_matches(a: &Agent, f: &Filter) -> bool {
-    for (k, v) in &f.pairs {
-        let ok = match k.as_str() {
-            "race" | "race_eth" => a.rec.race_eth() == v,
-            "educ" => a.rec.educ() == v,
-            "age_band" => a.rec.age_band() == v,
-            "puma" => a.rec.puma.to_string() == *v,
-            "tenure" => (if a.homeowner { "own" } else { "rent" }) == v,
-            "sex" => a.rec.sex.to_string() == *v,
-            "religion" => a.religion.label().contains(v.as_str()),
-            _ => true,
-        };
-        if !ok {
-            return false;
-        }
-    }
-    true
 }
 
 fn marginals_from_records(recs: &[PumsRecord]) -> HashMap<String, HashMap<String, f64>> {

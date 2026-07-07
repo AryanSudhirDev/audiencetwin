@@ -64,6 +64,39 @@ pub struct Poll {
     /// For Framing::Options: the labelled choice set. Empty for Vote/Belief (binary).
     #[serde(default)]
     pub options: Vec<String>,
+    /// Optional audience filter (see `crate::audience`): restricts the poll to the
+    /// matching sub-population; n_agents / CI / segments then describe that audience.
+    #[serde(default)]
+    pub audience: Option<String>,
+    /// Optional campaign brief (Consumer framing): labeled context for the panel.
+    #[serde(default)]
+    pub brief: Option<Brief>,
+}
+
+/// Structured campaign brief — every field optional; woven into the prompt as
+/// labeled lines so the panel reacts to the campaign, not just the copy.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Brief {
+    #[serde(default)]
+    pub product: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    /// awareness | consideration | conversion
+    #[serde(default)]
+    pub objective: Option<String>,
+    /// feed | video | billboard | email | ...
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub price_note: Option<String>,
+}
+
+/// Weighted 3-stage funnel for Consumer polls: notice → feels relevant → would act.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Funnel {
+    pub attention: f64,
+    pub relevance: f64,
+    pub intent: f64,
 }
 
 impl Poll {
@@ -111,6 +144,9 @@ pub struct PollResult {
     /// an exportable targeting spec. Empty for other framings.
     #[serde(default)]
     pub segments: Vec<Segment>,
+    /// For Framing::Consumer: the weighted attention → relevance → intent funnel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub funnel: Option<Funnel>,
 }
 
 /// A discovered audience segment: one demographic archetype whose predicted response
@@ -185,11 +221,17 @@ struct Cluster {
 }
 
 /// Cluster agents into archetypes, coarsening the key until under `max_clusters`.
-fn cluster_agents(pop: &Population, max_clusters: usize) -> Vec<Cluster> {
+/// `allowed` (when present) restricts clustering to a filtered audience.
+fn cluster_agents(pop: &Population, max_clusters: usize, allowed: Option<&[bool]>) -> Vec<Cluster> {
     let cutoffs = pop.income_cutoffs;
     for level in 0..4 {
         let mut map: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, a) in pop.agents.iter().enumerate() {
+            if let Some(al) = allowed {
+                if !al[i] {
+                    continue;
+                }
+            }
             let key = archetype_key_level(a, &cutoffs, level);
             map.entry(key).or_default().push(i);
         }
@@ -374,11 +416,24 @@ impl Engine {
                 if !poll.description.is_empty() {
                     s.push_str(&format!("Product / campaign context: {}\n", poll.description));
                 }
-                s.push_str(
-                    "A YES means the message resonates with this resident — it catches their \
-attention, feels like it speaks to their life, and they would plausibly act on it \
-(click, visit, try, or buy).\n\n",
-                );
+                if let Some(b) = &poll.brief {
+                    if let Some(p) = b.product.as_deref().filter(|x| !x.is_empty()) {
+                        s.push_str(&format!("Product: {p}\n"));
+                    }
+                    if let Some(c) = b.category.as_deref().filter(|x| !x.is_empty()) {
+                        s.push_str(&format!("Category: {c}\n"));
+                    }
+                    if let Some(o) = b.objective.as_deref().filter(|x| !x.is_empty()) {
+                        s.push_str(&format!("Campaign objective: {o}\n"));
+                    }
+                    if let Some(ch) = b.channel.as_deref().filter(|x| !x.is_empty()) {
+                        s.push_str(&format!("Where they encounter it: {ch}\n"));
+                    }
+                    if let Some(pr) = b.price_note.as_deref().filter(|x| !x.is_empty()) {
+                        s.push_str(&format!("Price context: {pr}\n"));
+                    }
+                }
+                s.push('\n');
             }
             Framing::Options => {
                 s.push_str(&format!("Question: {}\n", poll.question));
@@ -405,6 +460,18 @@ Return ONLY a JSON array, one object per profile in order:\n\
 Ground each distribution in the resident's profile for {city_name}, not stereotypes.",
                 poll.options.len(),
             ));
+        } else if matches!(poll.framing, Framing::Consumer) {
+            s.push_str(&format!(
+                "\nFor each profile, give THREE probabilities for THIS resident:\n\
+  attn — they NOTICE the message at all (stop scrolling / look up / keep reading),\n\
+  rel  — it feels genuinely relevant to their actual life, needs, budget, and taste,\n\
+  int  — they would plausibly ACT on it (click, visit, try, or buy).\n\
+Logically attn >= rel >= int for one person's funnel. Most ads wash over most people — \
+be realistic, not polite; low numbers are common.\n\
+Return ONLY a JSON array, one object per profile in order:\n\
+[{{\"i\":1,\"attn\":0.0,\"rel\":0.0,\"int\":0.0,\"why\":\"<=10 words\"}}, ...]\n\
+Ground every answer in who this person actually is in {city_name}, not stereotypes.",
+            ));
         } else {
             s.push_str(&format!(
                 "\nReturn ONLY a JSON array, one object per profile in order:\n\
@@ -418,11 +485,27 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
     /// Run a poll over a population. Returns weighted result + breakdowns + CI.
     pub async fn run_poll(&self, pop: &Population, poll: &Poll) -> Result<PollResult> {
         let model = poll.model();
-        let clusters = cluster_agents(pop, self.max_clusters);
+        // Optional audience restriction: cluster/aggregate only matching agents.
+        let allowed: Option<Vec<bool>> = match poll.audience.as_deref().map(str::trim) {
+            Some(s) if !s.is_empty() => {
+                let f = crate::audience::parse(s).map_err(|e| anyhow::anyhow!("bad audience filter: {e}"))?;
+                let c = pop.income_cutoffs;
+                let v: Vec<bool> = pop.agents.iter().map(|a| crate::audience::matches(a, &c, &f)).collect();
+                if !v.iter().any(|&x| x) {
+                    return Err(anyhow::anyhow!("audience filter matches no residents"));
+                }
+                Some(v)
+            }
+            _ => None,
+        };
+        let in_audience = |i: usize| allowed.as_ref().map(|v| v[i]).unwrap_or(true);
+        let clusters = cluster_agents(pop, self.max_clusters, allowed.as_deref());
         let cutoffs = pop.income_cutoffs;
 
-        // archetype -> p_yes via batched LLM calls
+        // archetype -> p_yes via batched LLM calls (Consumer additionally gets a funnel)
         let mut p_by_cluster: Vec<f64> = vec![0.5; clusters.len()];
+        let mut attn_by_cluster: Vec<f64> = vec![0.5; clusters.len()];
+        let mut rel_by_cluster: Vec<f64> = vec![0.5; clusters.len()];
         let mut rationale: Vec<String> = vec![String::new(); clusters.len()];
         let sys = Self::system_prompt(poll.framing, &pop.profile);
         // Inject today's news into LIVE polls only (recent as_of_date); historical
@@ -482,6 +565,19 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
                                             }
                                         }
                                     }
+                                } else if matches!(poll.framing, Framing::Consumer) {
+                                    // funnel triple; p_yes (the map/segments driver) = intent
+                                    if let Some(p) = item.get("int").and_then(|x| x.as_f64()) {
+                                        p_by_cluster[ci] = p.clamp(0.0, 1.0);
+                                    } else if let Some(p) = item.get("p_yes").and_then(|x| x.as_f64()) {
+                                        p_by_cluster[ci] = p.clamp(0.0, 1.0); // tolerate old shape
+                                    }
+                                    if let Some(p) = item.get("attn").and_then(|x| x.as_f64()) {
+                                        attn_by_cluster[ci] = p.clamp(0.0, 1.0);
+                                    }
+                                    if let Some(p) = item.get("rel").and_then(|x| x.as_f64()) {
+                                        rel_by_cluster[ci] = p.clamp(0.0, 1.0);
+                                    }
                                 } else if let Some(p) = item.get("p_yes").and_then(|x| x.as_f64()) {
                                     p_by_cluster[ci] = p.clamp(0.0, 1.0);
                                 }
@@ -510,6 +606,9 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
             }
             let mut answers: Vec<aggregate::WeightedAnswer> = Vec::new();
             for (i, a) in pop.agents.iter().enumerate() {
+                if !in_audience(i) {
+                    continue;
+                }
                 if is_election && !a.rec.is_cvap() {
                     continue;
                 }
@@ -543,25 +642,34 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
                 sample_rationales,
                 p_distribution,
                 segments: Vec::new(),
+                funnel: None,
             });
         }
 
-        // map cluster p_yes onto agents and build weighted (w, p) rows for the population
+        // map cluster p_yes (+ funnel stages) onto agents and build weighted rows
         let mut agent_p: Vec<f64> = vec![0.5; pop.agents.len()];
+        let mut agent_attn: Vec<f64> = vec![0.5; pop.agents.len()];
+        let mut agent_rel: Vec<f64> = vec![0.5; pop.agents.len()];
         for (ci, c) in clusters.iter().enumerate() {
             for &mi in &c.member_idx {
                 agent_p[mi] = p_by_cluster[ci];
+                agent_attn[mi] = attn_by_cluster[ci];
+                agent_rel[mi] = rel_by_cluster[ci];
             }
         }
 
         let is_election = matches!(poll.pop(), Population0::CvapLikelyVoter);
         let mut rows: Vec<(f64, f64)> = Vec::new();
+        let mut funnel_rows: Vec<(f64, f64, f64)> = Vec::new(); // (w·attn, w·rel, w)
         let mut breakdown_rows: HashMap<&'static str, Vec<(String, f64, f64)>> = HashMap::new();
         let dims = ["age", "race", "educ", "income_q", "puma", "tenure"];
         for d in dims {
             breakdown_rows.insert(d, Vec::new());
         }
         for (i, a) in pop.agents.iter().enumerate() {
+            if !in_audience(i) {
+                continue;
+            }
             if is_election && !a.rec.is_cvap() {
                 continue;
             }
@@ -573,6 +681,7 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
             };
             let p = agent_p[i];
             rows.push((w, p));
+            funnel_rows.push((w * agent_attn[i], w * agent_rel[i], w));
             breakdown_rows.get_mut("age").unwrap().push((a.rec.age_band().to_string(), w, p));
             breakdown_rows.get_mut("race").unwrap().push((a.rec.race_eth().to_string(), w, p));
             breakdown_rows.get_mut("educ").unwrap().push((a.rec.educ().to_string(), w, p));
@@ -602,11 +711,25 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
             .cloned()
             .collect();
 
-        // Consumer polls additionally surface targetable audience segments.
+        // Consumer polls additionally surface targetable audience segments + funnel.
         let segments = if matches!(poll.framing, Framing::Consumer) {
             discover_segments(pop, &clusters, &p_by_cluster, &rationale)
         } else {
             Vec::new()
+        };
+        let funnel = if matches!(poll.framing, Framing::Consumer) {
+            let wsum: f64 = funnel_rows.iter().map(|r| r.2).sum();
+            if wsum > 0.0 {
+                Some(Funnel {
+                    attention: funnel_rows.iter().map(|r| r.0).sum::<f64>() / wsum,
+                    relevance: funnel_rows.iter().map(|r| r.1).sum::<f64>() / wsum,
+                    intent: p_yes,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
         };
 
         Ok(PollResult {
@@ -625,6 +748,7 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
             sample_rationales,
             p_distribution: Vec::new(),
             segments,
+            funnel,
         })
     }
 
@@ -747,7 +871,7 @@ mod tests {
             .map(|i| rec(18 + (i % 70) as u8, 16 + (i % 9) as u8, 20000.0 + (i as f64) * 500.0))
             .collect();
         let pop = build_population(&recs, 1500, 42, None);
-        let clusters = cluster_agents(&pop, 80);
+        let clusters = cluster_agents(&pop, 80, None);
         assert!(clusters.len() <= 80, "got {}", clusters.len());
         let total: usize = clusters.iter().map(|c| c.member_idx.len()).sum();
         assert_eq!(total, 1500);
@@ -759,7 +883,7 @@ mod tests {
             .map(|i| rec(20 + (i % 60) as u8, 16 + (i % 9) as u8, 10000.0 + (i as f64) * 900.0))
             .collect();
         let pop = build_population(&recs, 400, 7, None);
-        let clusters = cluster_agents(&pop, 40);
+        let clusters = cluster_agents(&pop, 40, None);
         // synthetic archetype probabilities: alternate hot / cold / lukewarm
         let p: Vec<f64> = (0..clusters.len())
             .map(|i| match i % 3 {

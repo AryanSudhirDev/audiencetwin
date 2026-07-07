@@ -13,11 +13,16 @@ const ATUS_CSV: &str = include_str!("../../../data/survey/atus_routine.csv");
 const HOBBIES_CSV: &str = include_str!("../../../data/survey/hobbies.csv");
 const CEX_CSV: &str = include_str!("../../../data/survey/cex_spending.csv");
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Lifestyle {
+    /// Human labels, e.g. "video games" (used in persona prose + the UI).
     pub hobbies: Vec<String>,
+    /// Stable machine keys, e.g. "gaming" (used by the `interest=` audience filter).
+    pub hobby_keys: Vec<String>,
     pub routine: String,
     pub spending: String,
+    /// Spending-tilt key: "discretionary" | "necessities" | "balanced".
+    pub tilt: String,
 }
 
 struct RoutineRow {
@@ -137,6 +142,7 @@ pub fn generate(rec: &PumsRecord, income_q: usize, rng: &mut impl Rng) -> Lifest
         .map(|h| (h.hobby.as_str(), h.weight))
         .collect();
     let mut hobbies = Vec::new();
+    let mut hobby_keys = Vec::new();
     let n_pick = 2 + (rng.gen::<f64>() < 0.5) as usize; // 2 or 3
     for _ in 0..n_pick {
         let total: f64 = pool.iter().map(|(_, w)| *w).sum();
@@ -153,6 +159,7 @@ pub fn generate(rec: &PumsRecord, income_q: usize, rng: &mut impl Rng) -> Lifest
             }
         }
         hobbies.push(hobby_label(pool[chosen].0).to_string());
+        hobby_keys.push(pool[chosen].0.to_string());
         pool.remove(chosen);
     }
 
@@ -181,16 +188,22 @@ pub fn generate(rec: &PumsRecord, income_q: usize, rng: &mut impl Rng) -> Lifest
 
     // Spending tilt from CEX (discretionary share by income quintile).
     let disc = CEX_DISCRETIONARY[income_q.min(4)];
-    let spending = if disc >= 0.16 {
-        "spends a relatively large share on dining out, entertainment, and apparel".to_string()
+    let (spending, tilt) = if disc >= 0.16 {
+        ("spends a relatively large share on dining out, entertainment, and apparel".to_string(), "discretionary")
     } else if disc <= 0.115 {
-        "spends most of their budget on housing, food at home, and necessities".to_string()
+        ("spends most of their budget on housing, food at home, and necessities".to_string(), "necessities")
     } else {
-        "has a typical mix of necessary and discretionary spending".to_string()
+        ("has a typical mix of necessary and discretionary spending".to_string(), "balanced")
     };
 
-    Lifestyle { hobbies, routine, spending }
+    Lifestyle { hobbies, hobby_keys, routine, spending, tilt: tilt.to_string() }
 }
+
+/// The 12 stable hobby keys the `interest=` filter accepts (order = display order).
+pub const HOBBY_KEYS: [&str; 12] = [
+    "hiking_outdoors", "team_sports", "gym_fitness", "gaming", "reading", "cooking",
+    "dining_out", "live_music_arts", "gardening", "volunteering", "religious_activities", "travel",
+];
 
 fn fmt_hour(h: f64) -> String {
     let hr = h.floor() as i32;

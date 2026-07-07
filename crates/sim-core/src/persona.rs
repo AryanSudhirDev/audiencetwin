@@ -181,6 +181,7 @@ fn make_agent(
         neighborhood,
         home,
         work,
+        life,
     }
 }
 

@@ -106,6 +106,9 @@ pub struct Agent {
     pub neighborhood: String,
     pub home: Cell,
     pub work: Option<Cell>,
+    /// Deterministic lifestyle layer (hobbies/routine/spending) — kept structured so
+    /// the `interest=` audience filter and the UI can read it, not just the prose.
+    pub life: crate::lifestyle::Lifestyle,
 }
 
 impl Agent {

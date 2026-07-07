@@ -134,6 +134,24 @@ async fn contract_all_endpoints() {
     let r = c.post(format!("{base}/branches/{branch_id}/poll")).json(&serde_json::json!({})).send().await.unwrap();
     assert_eq!(r.status(), 400, "poll without question must 400");
 
+    // ---- GET /branches/{id}/audience (reach estimate; pure code) ----
+    let r = c.get(format!("{base}/branches/{branch_id}/audience?filter=tenure=rent")).send().await.unwrap();
+    assert_eq!(r.status(), 200, "audience estimate status");
+    let v: Value = r.json().await.unwrap();
+    let matched = v["matched"].as_u64().unwrap();
+    let n_total = v["n_agents"].as_u64().unwrap();
+    assert!(matched > 0 && matched < n_total, "renters are a strict subset: {matched}/{n_total}");
+    let share = v["share_of_population"].as_f64().unwrap();
+    assert!(share > 0.0 && share < 1.0, "share in (0,1): {share}");
+    assert!(v["profile"].get("age_band").is_some(), "profile has age_band");
+    // compound filter narrows further
+    let r = c.get(format!("{base}/branches/{branch_id}/audience?filter=tenure=rent,age_band=25-34|35-44")).send().await.unwrap();
+    let v2: Value = r.json().await.unwrap();
+    assert!(v2["matched"].as_u64().unwrap() <= matched, "AND narrows");
+    // unknown key must 400, not silently pass
+    let r = c.get(format!("{base}/branches/{branch_id}/audience?filter=vibes=good")).send().await.unwrap();
+    assert_eq!(r.status(), 400, "unknown filter key 400");
+
     // ---- POST /branches/{id}/test-message (consumer framing; offline → neutral 0.5s) ----
     let r = c.post(format!("{base}/branches/{branch_id}/test-message")).json(&serde_json::json!({})).send().await.unwrap();
     assert_eq!(r.status(), 400, "test-message without message must 400");
@@ -141,7 +159,8 @@ async fn contract_all_endpoints() {
         .post(format!("{base}/branches/{branch_id}/test-message"))
         .json(&serde_json::json!({
             "message": "Dinner in 15 minutes, no dishes. First box free.",
-            "context": "A meal-kit subscription service."
+            "context": "A meal-kit subscription service.",
+            "brief": { "product": "MealBox", "objective": "conversion", "channel": "feed", "price_note": "$9/serving" }
         }))
         .send().await.unwrap();
     assert_eq!(r.status(), 200, "test-message status");
@@ -152,6 +171,31 @@ async fn contract_all_endpoints() {
     assert!((0.0..=1.0).contains(&p));
     assert!(v["result"]["segments"].is_array(), "segments array present");
     assert!(v["result"]["breakdowns"].get("age").is_some(), "age breakdown present");
+    let f = &v["result"]["funnel"];
+    for stage in ["attention", "relevance", "intent"] {
+        let x = f[stage].as_f64().unwrap_or(-1.0);
+        assert!((0.0..=1.0).contains(&x), "funnel.{stage} in [0,1]: {x}");
+    }
+    let full_n = v["result"]["n_agents"].as_u64().unwrap();
+
+    // filtered audience: n_agents shrinks to the matching sub-population
+    let r = c
+        .post(format!("{base}/branches/{branch_id}/test-message"))
+        .json(&serde_json::json!({
+            "message": "Dinner in 15 minutes, no dishes. First box free.",
+            "audience": "tenure=rent,age_band=25-34|35-44"
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 200, "filtered test-message status");
+    let v: Value = r.json().await.unwrap();
+    let filt_n = v["result"]["n_agents"].as_u64().unwrap();
+    assert!(filt_n > 0 && filt_n < full_n, "audience shrinks n_agents: {filt_n} < {full_n}");
+    // bad audience filter → 502 is wrong; must be a client error
+    let r = c
+        .post(format!("{base}/branches/{branch_id}/test-message"))
+        .json(&serde_json::json!({"message": "x", "audience": "vibes=good"}))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 400, "bad audience filter must 400");
 
     // ---- GET /polls/{id}/segments + /polls/{id}/export ----
     let r = c.get(format!("{base}/polls/{poll_id}/segments")).send().await.unwrap();
