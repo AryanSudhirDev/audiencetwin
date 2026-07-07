@@ -108,12 +108,12 @@ async fn run(args: Args) -> i32 {
         let poll = Poll {
             question: e.question.clone(),
             description: e.description.clone(),
-            framing: Framing::Vote,
+            framing: entry_framing(&e.framing),
             as_of_date: e.as_of_date.clone(),
             model: Some(e.model.clone()),
             population: Some(e.population.clone()),
             event: None,
-            options: Vec::new(),
+            options: e.options.clone(),
         };
         let res = match engine.run_poll(&pop, &poll).await {
             Ok(r) => r,
@@ -122,17 +122,23 @@ async fn run(args: Args) -> i32 {
                 continue;
             }
         };
-        let (score, abs_err, pass) = election_entry_score(res.p_yes, e.target_share, e.tolerance);
+        // Options entries score the share of the FIRST listed option (preference share).
+        let pred = if e.framing == "options" {
+            res.p_distribution.first().map(|(_, p)| *p).unwrap_or(res.p_yes)
+        } else {
+            res.p_yes
+        };
+        let (score, abs_err, pass) = election_entry_score(pred, e.target_share, e.tolerance);
         e_max_err = e_max_err.max(abs_err);
         e_scores.push(score);
         if !args.quiet {
             println!(
                 "  ELECTION {:<34} pred={:.3} target={:.3} err={:.3} tol={:.3} score={:.2} {}",
-                e.id, res.p_yes, e.target_share, abs_err, e.tolerance, score, pass_mark(pass)
+                e.id, pred, e.target_share, abs_err, e.tolerance, score, pass_mark(pass)
             );
         }
         e_rows.push(serde_json::json!({
-            "id": e.id, "pred": res.p_yes, "target": e.target_share, "abs_err": abs_err,
+            "id": e.id, "pred": pred, "target": e.target_share, "abs_err": abs_err,
             "tolerance": e.tolerance, "score": score, "pass": pass, "ci": [res.ci_low, res.ci_high],
             "n_agents": res.n_agents, "n_eff": res.n_eff, "n_archetypes": res.n_archetypes,
         }));
@@ -189,7 +195,7 @@ async fn run(args: Args) -> i32 {
         let base = Poll {
             question: c.question.clone(),
             description: c.description.clone(),
-            framing: if c.framing == "belief" { Framing::Belief } else { Framing::Vote },
+            framing: entry_framing(&c.framing),
             as_of_date: c.as_of_date.clone(),
             model: Some(c.model.clone()),
             population: c.population.clone(),
@@ -253,6 +259,15 @@ async fn run(args: Args) -> i32 {
     }
 
     if passed { 0 } else { 1 }
+}
+
+fn entry_framing(s: &str) -> Framing {
+    match s {
+        "belief" => Framing::Belief,
+        "consumer" => Framing::Consumer,
+        "options" => Framing::Options,
+        _ => Framing::Vote,
+    }
 }
 
 fn market_poll(m: &MarketEntry) -> Poll {

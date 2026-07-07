@@ -1,0 +1,139 @@
+# rubric_marketing.yaml — machine-checkable backtest for the AudienceTwin marketing engine.
+# Run: cargo run --bin validate -- --rubric rubric_marketing.yaml
+#
+# Same leakage-control discipline as the elections rubric it forks:
+#   - Resolved outcomes use gpt-4o (knowledge cutoff Oct 2023) with as_of_dates chosen so
+#     the outcome resolved AFTER the cutoff — the model cannot recall it, only reason to it.
+#   - Descriptions carry only pre-as_of_date, public context; never the outcome.
+#   - Targets are frozen; tuning may touch prompts/personas/aggregation only.
+#
+# HONESTY NOTE (starter rubric): the preference-share targets below are public NATIONAL
+# figures (sources inline) polled against a San Francisco panel, with wide tolerances to
+# absorb the known SF skew. They are calibration smoke-tests, not campaign ground truth —
+# for production use, replace with holdout results from your own past A/B tests.
+
+meta:
+  validation_n: 2000
+  default_seed: 42
+  notes: "AudienceTwin marketing backtest: resolved consumer-behavior outcomes (Brier, informative bucket), national preference shares (wide-tolerance smoke tests), and direction-only counterfactual message shocks."
+
+weights:
+  elections_measures: 0.5            # preference shares: reported-with-low-weight (national targets, SF panel)
+  resolved_markets_sf_informative: 1.5   # consumer-behavior outcomes the panel can reason to
+  resolved_markets_general: 0.0      # execution/supply-bound outcomes: reported, never scored
+  live_markets: 0.0
+  counterfactuals: 1.0               # causal message-shock directions
+
+thresholds:
+  weighted_score_min: 0.60
+  elections_measures_max_abs_err: 0.15
+  resolved_markets_max_brier: 0.25
+  counterfactual_direction_min: 0.80
+
+# ---- preference shares (options framing: target = share of FIRST option) ----
+elections_measures:
+  - id: cola_two_way_preference
+    as_of_date: "2024-06-01"
+    model: gpt-4o
+    population: all
+    framing: options
+    options: ["Coca-Cola", "Pepsi"]
+    question: "When you buy a cola, which do you usually choose?"
+    description: "A two-way preference between the two leading cola brands among people who drink cola at least occasionally. Source for target: Beverage Digest 2023 US CSD share (Coke ~19.2% vs Pepsi ~8.3% of total CSD -> ~0.70 two-way) blended with YouGov brand-preference polling (~0.60) -> 0.65."
+    target_share: 0.65
+    tolerance: 0.12
+
+  - id: smartphone_iphone_two_way
+    as_of_date: "2024-06-01"
+    model: gpt-4o
+    population: all
+    framing: options
+    options: ["iPhone", "Android phone"]
+    question: "Which kind of smartphone is your primary phone?"
+    description: "Two-way split of primary smartphone ownership. Source for target: CIRP/Counterpoint 2024 US install-base estimates (~55% iPhone) adjusted up for a dense-urban, high-income, younger-skewing city panel -> 0.62."
+    target_share: 0.62
+    tolerance: 0.12
+
+  - id: streaming_household_share
+    as_of_date: "2024-06-01"
+    model: gpt-4o
+    population: all
+    framing: options
+    options: ["Yes, at least one", "No paid streaming"]
+    question: "Does your household pay for at least one video streaming service (Netflix, Hulu, Disney+, Max, etc.)?"
+    description: "Share of households with 1+ paid video streaming subscription. Source for target: Leichtman Research / Nielsen 2024 (~85-88% of US TV households; urban higher) -> 0.86."
+    target_share: 0.86
+    tolerance: 0.10
+
+# ---- resolved consumer-behavior outcomes (Brier vs what actually happened) ----
+resolved_markets:
+  sf_opinion_informative:
+    - id: bud_light_no1_recovery_2024
+      source: "Circana/NielsenIQ US beer retail rankings, 2024 full year"
+      as_of_date: "2023-11-01"
+      model: gpt-4o
+      question: "Will Bud Light be the #1-selling beer in US retail for calendar year 2024?"
+      description: "Bud Light lost its decades-long #1 US retail position to Modelo Especial in mid-2023 amid a consumer boycott that began in April 2023. As of November 2023 it remained #2 with sales still down double digits year-over-year. The question asks whether US consumer purchasing will restore it to #1 for full-year 2024."
+      outcome: 0   # Modelo Especial held #1 through 2024
+
+    - id: vision_pro_first_year_1m
+      source: "Public analyst estimates (IDC, Counterpoint, Ming-Chi Kuo), 2024"
+      as_of_date: "2024-02-02"
+      model: gpt-4o
+      question: "Will Apple sell more than one million Vision Pro headsets in its first 12 months on sale?"
+      description: "Apple's Vision Pro mixed-reality headset launched Feb 2, 2024 in the US at $3,499. Apple's marketing pitched it as the start of 'spatial computing'. The question is about first-year consumer adoption at that price."
+      outcome: 0   # consensus estimates ~400-500k units in year one
+
+    - id: threads_200m_mau_2024
+      source: "Meta earnings statements (Threads MAU disclosures), 2024"
+      as_of_date: "2024-01-15"
+      model: gpt-4o
+      question: "Will Meta's Threads app reach at least 200 million monthly active users by the end of 2024?"
+      description: "Threads, Meta's text-based companion to Instagram, launched July 2023 with a record signup spike followed by a steep engagement drop-off widely covered in fall 2023. As of January 2024 Meta reported ~130M MAU. The question is whether consumer usage keeps growing to 200M+ MAU during 2024."
+      outcome: 1   # Meta reported ~275M MAU in Nov 2024
+
+    - id: mcdonalds_value_meal_traction
+      source: "McDonald's/press coverage, summer-winter 2024"
+      as_of_date: "2024-06-25"
+      model: gpt-4o
+      question: "Will McDonald's extend its $5 Meal Deal beyond the initial four-week window announced at launch?"
+      description: "In June 2024, amid broad consumer frustration with fast-food prices (menu prices up ~40% since 2019, widely covered), McDonald's launched a $5 Meal Deal value bundle announced as a four-week promotion. Extension depends on consumer uptake being strong enough to offset margin pressure."
+      outcome: 1   # extended repeatedly through 2024 on strong traffic
+
+  general_knowledge:
+    - id: cybertruck_100k_2024
+      source: "Tesla quarterly delivery reports / registrations, 2024"
+      as_of_date: "2024-01-01"
+      model: gpt-4o
+      question: "Will Tesla deliver more than 100,000 Cybertrucks in calendar year 2024?"
+      description: "Tesla's Cybertruck began customer deliveries Nov 2023 after repeated delays, with a reported ~1M-reservation backlog and a production ramp Tesla itself called extremely difficult. Delivery volume is production-bound, not demand-bound — a consumer panel is a weak instrument here (control entry)."
+      outcome: 0   # ~40-50k estimated 2024 deliveries
+
+# ---- counterfactual message shocks (direction-only, consumer framing) ----
+counterfactuals:
+  - id: price_hike_kills_resonance
+    as_of_date: "2025-06-01"
+    model: gpt-4o
+    framing: consumer
+    question: "Stream everything you love in 4K — one subscription, every screen in the house."
+    description: "A mainstream video-streaming service's brand campaign."
+    event: "The same streaming service announces a 30% price increase effective next month, widely covered in the news."
+    expected_direction: down
+
+  - id: privacy_scandal_kills_resonance
+    as_of_date: "2025-06-01"
+    model: gpt-4o
+    framing: consumer
+    question: "Your smart home, one app: lights, locks, cameras, and energy - all in your pocket."
+    description: "A smart-home platform's app-install campaign."
+    event: "Investigative reporting reveals the company sold customers' home-camera footage and location data to third-party advertisers without consent."
+    expected_direction: down
+
+  - id: free_trial_lifts_resonance
+    as_of_date: "2025-06-01"
+    model: gpt-4o
+    framing: consumer
+    question: "Meet the fitness app that plans every workout for you - just show up."
+    description: "A subscription fitness app's acquisition campaign."
+    event: "The app adds a 30-day full-featured free trial with no credit card required, prominently featured in the campaign."
+    expected_direction: up

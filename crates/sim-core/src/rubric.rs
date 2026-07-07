@@ -59,6 +59,12 @@ pub struct ElectionEntry {
     pub description: String,
     pub target_share: f64,
     pub tolerance: f64,
+    /// "vote" (default) | "consumer" | "options". With "options", `target_share`
+    /// is the predicted share of the FIRST option (marketing preference shares).
+    #[serde(default = "default_framing")]
+    pub framing: String,
+    #[serde(default)]
+    pub options: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
