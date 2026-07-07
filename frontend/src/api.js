@@ -131,6 +131,14 @@ export const abTest = (branchId, payload, signal) =>
 export const getExport = (pollId) =>
   req(`/polls/${encodeURIComponent(pollId)}/export`, { timeout: 15000 });
 
+// Live audience reach estimate for a filter string (no LLM; fast).
+// Returns { matched, n_agents, weighted_reach, share_of_population, profile }.
+export const getAudience = (branchId, filter, signal) =>
+  req(`/branches/${encodeURIComponent(branchId)}/audience${filter ? `?filter=${encodeURIComponent(filter)}` : ""}`, {
+    timeout: 15000,
+    signal,
+  });
+
 export const deleteBranch = (branchId) =>
   req(`/branches/${encodeURIComponent(branchId)}`, { method: "DELETE", timeout: 15000 })
     .catch(() => {}); // best-effort cleanup

@@ -6,7 +6,10 @@ AudienceTwin is a synthetic market for testing marketing before it ships. Paste 
 tagline, or a launch announcement, and a population sampled from **real US Census PUMS
 microdata** — weighted like a proper survey — reacts to it:
 
-- **Resonance** — the weighted share of the city the message lands with, with a 95% CI.
+- **Funnel** — attention → relevance → intent, weighted, with a 95% CI on intent.
+- **Audience builder** — compose targets the way ad platforms do (age, income, education,
+  housing, occupation, survey-derived interests) with a live census-weighted reach count;
+  every test then runs on exactly that group.
 - **Segments** — who it excites and who it repels, with the *why* in each archetype's own words.
 - **A/B/n arena** — paste 2–5 variants (one per line) for an instant ranked comparison,
   including where the ranking flips by demographic.

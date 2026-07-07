@@ -532,3 +532,92 @@ body {
 }
 .seg-chip.core { border-color: rgba(46, 155, 78, 0.45); background: rgba(46, 155, 78, 0.12); }
 .seg-chip.avoid { border-color: rgba(192, 53, 47, 0.4); background: rgba(192, 53, 47, 0.1); }
+
+/* ── AudienceTwin v2: audience builder ── */
+.aud-btn { font-size: 19px; }
+.aud-panel {
+  position: absolute; left: 20px; top: 84px; bottom: 96px; z-index: 24;
+  width: min(320px, calc(100vw - 40px));
+  display: flex; flex-direction: column;
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur-lg); -webkit-backdrop-filter: var(--blur-lg);
+  border: 1px solid var(--glass-edge); border-radius: 16px; box-shadow: var(--neu-lg);
+  padding: 14px 14px 12px;
+  animation: dropIn var(--t-mid) var(--ease-pop);
+}
+.aud-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink-soft); margin-bottom: 8px;
+}
+.aud-reach {
+  font-size: 13px; font-weight: 600; color: var(--neutral);
+  padding: 8px 10px; border-radius: 10px;
+  background: rgba(93, 225, 255, 0.08); border: 1px solid rgba(93, 225, 255, 0.18);
+  margin-bottom: 10px; min-height: 34px;
+}
+.aud-groups { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+.aud-group-label { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 5px; }
+.aud-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.aud-chip {
+  font-family: var(--font); font-size: 12px; font-weight: 600; color: var(--ink-soft);
+  padding: 4px 10px; border-radius: 999px; cursor: pointer; appearance: none;
+  background: rgba(234, 242, 255, 0.06); border: 1px solid rgba(234, 242, 255, 0.12);
+  transition: all var(--t-fast) var(--ease);
+}
+.aud-chip:hover { color: var(--ink); border-color: rgba(93, 225, 255, 0.4); }
+.aud-chip.on {
+  color: #071019; background: var(--neutral); border-color: transparent;
+  box-shadow: 0 0 12px rgba(93, 225, 255, 0.35);
+}
+.aud-actions { display: flex; gap: 8px; margin-top: 12px; }
+
+/* active-audience pill (floats above the composer) */
+.aud-pill {
+  position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%); z-index: 18;
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 12px; font-weight: 600; color: #071019;
+  background: var(--neutral); border-radius: 999px; padding: 6px 8px 6px 13px;
+  box-shadow: 0 0 18px rgba(93, 225, 255, 0.4), var(--neu);
+  max-width: min(520px, calc(100vw - 40px));
+}
+.aud-pill span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.aud-pill button {
+  appearance: none; border: none; cursor: pointer; border-radius: 999px;
+  width: 18px; height: 18px; line-height: 1; font-size: 13px; font-weight: 700;
+  color: var(--neutral); background: #071019;
+}
+
+/* campaign brief bar (shown while composing) */
+.brief-bar {
+  display: flex; gap: 6px; flex-wrap: wrap; justify-content: center;
+  margin-bottom: 8px;
+}
+.brief-field {
+  font-family: var(--font); font-size: 12px; font-weight: 500; color: var(--ink);
+  background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 10px;
+  padding: 7px 10px; outline: none; min-width: 0;
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+}
+.brief-field::placeholder { color: var(--ink-soft); }
+input.brief-field { width: 150px; }
+select.brief-field { appearance: none; cursor: pointer; }
+select.brief-field option { background: #0C1424; color: var(--ink); }
+
+/* funnel graphic in the report card */
+.funnel { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
+.funnel-row { display: flex; align-items: center; gap: 9px; }
+.funnel-label { flex: none; width: 92px; font-size: 12px; font-weight: 600; color: var(--ink-soft); text-align: right; }
+.funnel-track { flex: 1; height: 12px; border-radius: 999px; background: rgba(234, 242, 255, 0.08); overflow: hidden; }
+.funnel-fill {
+  height: 100%; border-radius: 999px; width: 0%;
+  background: linear-gradient(90deg, rgba(93, 225, 255, 0.9), rgba(61, 255, 162, 0.9));
+  box-shadow: 0 0 10px rgba(93, 225, 255, 0.35);
+  transition: width .6s var(--ease);
+}
+.funnel-pct { flex: none; width: 74px; font-size: 12.5px; font-weight: 700; color: var(--ink); }
+.funnel-drop { margin-left: 5px; font-size: 10.5px; font-weight: 700; color: var(--no); opacity: .8; }
+.res-audience {
+  font-size: 12px; font-weight: 600; color: var(--neutral);
+  margin: -2px 0 10px;
+}

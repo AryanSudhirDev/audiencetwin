@@ -266,8 +266,20 @@ export class SFMap {
           // seeded persona, surfaced when you tap a character
           name: a.name, age: a.age, race: a.race_eth, educ: a.educ,
           hood: a.neighborhood, values: a.values, action: a.action,
+          // audience-filter attributes (for client-side dimming)
+          sex: a.sex, tenure: a.tenure, occupation: a.occupation,
+          interest_keys: a.interest_keys, interests: a.interests,
+          dim: false,
         };
       });
+    if (this._audMatch) this.setAudienceDim(this._audMatch);
+  }
+
+  /// Dim residents outside the active audience. `match` is (agent) => bool, or
+  /// null to clear. Computed ONCE here, not per frame.
+  setAudienceDim(match) {
+    this._audMatch = match || null;
+    for (const a of this.agents) a.dim = match ? !match(a) : false;
   }
 
   // Build a land/water mask from the base image so sprites never wander into the
@@ -645,10 +657,12 @@ export class SFMap {
       const bob = Math.sin((a.frameClock / 1000) * BOB_HZ * Math.PI * 2 + a.wx * 0.13);
       const footX = s.x, footY = s.y + bob * drawPx * 0.06;
 
+      // residents outside the active audience fade back but stay visible
+      const dimMul = a.dim ? 0.18 : 1;
       if (!detail) {
         // dot LOD: a bright pixel per resident (keeps 10k at 60fps)
         const sz = Math.max(2, Math.round(drawPx * 0.6));
-        ctx.globalAlpha = breathing ? 0.5 + 0.4 * Math.sin(now / 240 + a.wx) : 0.95;
+        ctx.globalAlpha = (breathing ? 0.5 + 0.4 * Math.sin(now / 240 + a.wx) : 0.95) * dimMul;
         ctx.fillStyle = verdictOn ? (a.verdict === "yes" ? COLORS.yes : COLORS.no) : DOT_COLORS[a.char % N_HUES];
         ctx.fillRect(Math.round(footX - sz / 2), Math.round(footY - sz), sz, sz);
         ctx.globalAlpha = 1;
@@ -657,7 +671,7 @@ export class SFMap {
         // 0.85× keeps the halo from doubling the visual footprint in dense blocks.
         const w = drawPx * 0.85 * (1 + (verdictOn ? 0.55 * vScale : 0.08 * bob));
         const base = additive ? 0.68 : 0.72;   // soft alphas: crowds glow, not burn
-        ctx.globalAlpha = breathing ? 0.55 + 0.35 * Math.sin(now / 240 + a.wx) : (verdictOn ? Math.max(0.55, vScale) : base);
+        ctx.globalAlpha = (breathing ? 0.55 + 0.35 * Math.sin(now / 240 + a.wx) : (verdictOn ? Math.max(0.55, vScale) : base)) * dimMul;
         ctx.drawImage(stamp, footX - w / 2, footY - w, w, w);
         ctx.globalAlpha = 1;
       }

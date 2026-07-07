@@ -67,10 +67,29 @@
 
       <div id="result-card" class="result-card hidden" role="dialog" aria-modal="false" aria-label="Prediction result"></div>
 
+      <!-- optional campaign brief (shown while composing a test) -->
+      <div id="brief-bar" class="brief-bar hidden">
+        <input id="brief-product" class="brief-field" type="text" placeholder="product (optional)" autocomplete="off" />
+        <select id="brief-objective" class="brief-field">
+          <option value="">objective…</option>
+          <option value="awareness">awareness</option>
+          <option value="consideration">consideration</option>
+          <option value="conversion">conversion</option>
+        </select>
+        <select id="brief-channel" class="brief-field">
+          <option value="">channel…</option>
+          <option value="social feed">social feed</option>
+          <option value="short video">short video</option>
+          <option value="billboard">billboard</option>
+          <option value="email">email</option>
+          <option value="podcast ad">podcast ad</option>
+        </select>
+        <input id="brief-price" class="brief-field" type="text" placeholder="price note (optional)" autocomplete="off" />
+      </div>
+
       <div class="dock-row">
-        <!-- spacer balances the info (?) button so the ask box stays dead-centered
-             (and aligned with the loading summary / result card above it) -->
-        <div class="dock-spacer" aria-hidden="true"></div>
+        <!-- audience builder toggle (balances the info button; ask stays centered) -->
+        <button id="aud-btn" class="info-btn aud-btn" aria-label="Build target audience" title="Audience builder">⌖</button>
         <div id="ask" class="ask" data-state="idle">
           <svg class="ask-search" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2" />
@@ -95,7 +114,8 @@
 
       <div class="about-h">The pitch</div>
       <p>Every campaign launch is a bet placed blind: the copy that survives the conference room meets the real market only after the budget is spent. AudienceTwin lets you place the bet on a rehearsal city first.</p>
-      <p>Paste ad copy, a tagline, or a launch announcement, and a synthetic population — sampled from <b>real US Census microdata</b>, weighted like a proper survey — reacts to it: overall resonance with confidence intervals, who it lands with and who it repels (with their reasons), and an exportable ad-platform targeting spec for the segments that responded. Paste several variants, one per line, to run an instant A/B test.</p>
+      <p>Paste ad copy, a tagline, or a launch announcement, and a synthetic population — sampled from <b>real US Census microdata</b>, weighted like a proper survey — reacts to it: a full <b>attention → relevance → intent funnel</b> with confidence intervals, who it lands with and who it repels (with their reasons), and an exportable ad-platform targeting spec for the segments that responded. Paste several variants, one per line, to run an instant A/B test.</p>
+      <p>The <b>⌖ audience builder</b> composes target audiences the way ad platforms do — age, income, education, housing, occupation, and real survey-derived <b>interests</b> — with a live census-weighted reach count. Apply one and every test runs on exactly that group; the rest of the city literally dims.</p>
       <p>It spans <b>five US cities</b> — San Francisco plus <b>neu york</b>, <b>synth la</b>, <b>cybercago</b>, and <b>simami</b> — each its own Census-sampled population. Switch from the title in the top-left. Nobody is tracked: there is no user data here at all, just public census statistics brought to life.</p>
 
       <div class="about-h">Why trust it</div>
@@ -118,6 +138,26 @@
       <div class="about-credit">
         AudienceTwin is a fork of <a href="https://github.com/tejasprabhune/simfrancisco" target="_blank" rel="noopener noreferrer"><b>sim francisco</b></a> by <a href="https://tejasprabhune.github.io" target="_blank" rel="noopener noreferrer"><b>Tejas Prabhune</b></a> and <a href="https://tanmayi2.github.io/" target="_blank" rel="noopener noreferrer"><b>Tanmayi Dasari</b></a> (2nd place, Claude Build Day, June 2026).
       </div>
+    </div>
+
+    <!-- audience builder (Meta-Ads-style filter composer, left panel) -->
+    <div id="aud-panel" class="aud-panel hidden" role="dialog" aria-label="Audience builder">
+      <div class="aud-head">
+        <span>audience builder</span>
+        <button id="aud-close" class="char-close" aria-label="Close">×</button>
+      </div>
+      <div id="aud-reach" class="aud-reach">everyone · whole city</div>
+      <div id="aud-groups" class="aud-groups"></div>
+      <div class="aud-actions">
+        <button id="aud-use" class="btn btn-primary">Use this audience</button>
+        <button id="aud-clear" class="btn">Clear</button>
+      </div>
+    </div>
+
+    <!-- active-audience pill (shown beside the composer once an audience is applied) -->
+    <div id="aud-pill" class="aud-pill hidden">
+      <span id="aud-pill-text"></span>
+      <button id="aud-pill-x" aria-label="Clear audience">×</button>
     </div>
 
     <!-- character inspector (tap a character when zoomed in) -->

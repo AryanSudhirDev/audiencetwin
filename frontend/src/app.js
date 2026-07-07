@@ -43,6 +43,17 @@ const els = {
   aboutScrim: $("about-scrim"),
   aboutClose: $("about-close"),
   charCard: $("char-card"),
+  audBtn: $("aud-btn"),
+  audPanel: $("aud-panel"),
+  audClose: $("aud-close"),
+  audReach: $("aud-reach"),
+  audGroups: $("aud-groups"),
+  audUse: $("aud-use"),
+  audClear: $("aud-clear"),
+  audPill: $("aud-pill"),
+  audPillText: $("aud-pill-text"),
+  audPillX: $("aud-pill-x"),
+  briefBar: $("brief-bar"),
 };
 
 const map = new SFMap(els.canvas);
@@ -318,6 +329,147 @@ function fallbackAgents(n) {
   return out;
 }
 
+// ── audience builder (Meta-Ads-style filter composer) ─────────────────────
+// Chip groups mirror the backend filter grammar (crate::audience): OR within a
+// group, AND across groups. A debounced /audience call keeps the reach counter
+// live; "Use this audience" applies the filter to every subsequent test.
+const AUD_GROUPS = [
+  { key: "age_band", label: "age", chips: [["18-24","18–24"],["25-34","25–34"],["35-44","35–44"],["45-54","45–54"],["55-64","55–64"],["65+","65+"]] },
+  { key: "sex", label: "sex", chips: [["female","women"],["male","men"]] },
+  { key: "income_q", label: "income", chips: [["q0","lowest 20%"],["q1","lower-mid"],["q2","middle"],["q3","upper-mid"],["q4","top 20%"]] },
+  { key: "educ", label: "education", chips: [["hs","high school"],["some_college","some college"],["bachelors","bachelor's"],["graduate","graduate"]] },
+  { key: "tenure", label: "housing", chips: [["rent","renters"],["own","homeowners"]] },
+  { key: "employed", label: "work status", chips: [["yes","employed"],["no","not working"]] },
+  { key: "occupation", label: "occupation", chips: [["tech","tech"],["manager","management"],["healthcare","healthcare"],["sales","sales/office"],["teacher","education"],["service","service"],["engineer","engineering"],["artist","creative/media"]] },
+  { key: "interest", label: "interests", chips: [["hiking_outdoors","outdoors"],["team_sports","sports"],["gym_fitness","fitness"],["gaming","gaming"],["reading","reading"],["cooking","cooking"],["dining_out","dining out"],["live_music_arts","music & arts"],["gardening","gardening"],["volunteering","volunteering"],["travel","travel"]] },
+];
+const aud = { sel: {}, filter: null, reach: null, debounce: null };
+
+function audFilterString(sel = aud.sel) {
+  const parts = [];
+  for (const g of AUD_GROUPS) {
+    const on = (sel[g.key] || []);
+    if (on.length) parts.push(`${g.key}=${on.join("|")}`);
+  }
+  return parts.length ? parts.join(",") : null;
+}
+
+// short human label for the pill, e.g. "renters · 25–34/35–44 · gaming"
+function audHumanLabel() {
+  const bits = [];
+  for (const g of AUD_GROUPS) {
+    const on = aud.sel[g.key] || [];
+    if (!on.length) continue;
+    const labels = on.map((v) => (g.chips.find(([k]) => k === v) || [v, v])[1]);
+    bits.push(labels.join("/"));
+  }
+  return bits.join(" · ") || "everyone";
+}
+
+function buildAudPanel() {
+  els.audGroups.innerHTML = AUD_GROUPS.map((g) => `
+    <div class="aud-group">
+      <div class="aud-group-label">${escapeHtml(g.label)}</div>
+      <div class="aud-chips">${g.chips.map(([v, label]) =>
+        `<button type="button" class="aud-chip" data-group="${escapeHtml(g.key)}" data-value="${escapeHtml(v)}">${escapeHtml(label)}</button>`
+      ).join("")}</div>
+    </div>`).join("");
+  els.audGroups.querySelectorAll(".aud-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const g = btn.dataset.group, v = btn.dataset.value;
+      const on = (aud.sel[g] = aud.sel[g] || []);
+      const i = on.indexOf(v);
+      if (i >= 0) on.splice(i, 1); else on.push(v);
+      btn.classList.toggle("on", i < 0);
+      scheduleReach();
+    });
+  });
+}
+
+function scheduleReach() {
+  clearTimeout(aud.debounce);
+  aud.debounce = setTimeout(updateReach, 220);
+}
+
+async function updateReach() {
+  const f = audFilterString();
+  if (!f) { aud.reach = null; els.audReach.textContent = "everyone · whole city"; return; }
+  if (!state.mainBranch) { els.audReach.textContent = "backend offline — can't size the audience"; return; }
+  els.audReach.textContent = "sizing…";
+  try {
+    const r = await api.getAudience(state.mainBranch, f);
+    aud.reach = r;
+    const people = r.weighted_reach >= 1000 ? `${Math.round(r.weighted_reach / 1000)}k` : `${Math.round(r.weighted_reach)}`;
+    els.audReach.textContent = `~${people} people · ${Math.round(r.share_of_population * 100)}% of the city · ${r.matched.toLocaleString()} panelists`;
+  } catch (err) {
+    els.audReach.textContent = `couldn't size: ${err.message}`;
+  }
+}
+
+const audOpen = () => !els.audPanel.classList.contains("hidden");
+function openAud() { buildAudPanelOnce(); show(els.audPanel); }
+function closeAud() { hide(els.audPanel); }
+let audBuilt = false;
+function buildAudPanelOnce() { if (!audBuilt) { buildTitleForChips(); buildAudPanel(); audBuilt = true; } }
+function buildTitleForChips() { /* chips reflect current selection on rebuild */ }
+
+// client-side approximation of the backend filter for map dimming (only the
+// attributes present in the /agents payload; income/religion etc. skip dimming)
+function agentMatchesAud(a) {
+  const sel = aud.sel;
+  const band = a.age == null ? null : a.age < 18 ? "u18" : a.age < 25 ? "18-24" : a.age < 35 ? "25-34" : a.age < 45 ? "35-44" : a.age < 55 ? "45-54" : a.age < 65 ? "55-64" : "65+";
+  const checks = {
+    age_band: () => !band || sel.age_band.includes(band),
+    sex: () => !a.sex || sel.sex.includes(a.sex),
+    educ: () => !a.educ || sel.educ.includes(a.educ),
+    tenure: () => !a.tenure || sel.tenure.includes(a.tenure),
+    occupation: () => !a.occupation || sel.occupation.some((v) => a.occupation.toLowerCase().includes(v)),
+    interest: () => !a.interest_keys || sel.interest.some((v) => a.interest_keys.includes(v)),
+  };
+  for (const [k, fn] of Object.entries(checks)) {
+    if (sel[k]?.length && !fn()) return false;
+  }
+  return true;
+}
+
+function applyAudience() {
+  aud.filter = audFilterString();
+  if (!aud.filter) { clearAudience(); return; }
+  els.audPillText.textContent = audHumanLabel();
+  show(els.audPill);
+  closeAud();
+  map.setAudienceDim((a) => agentMatchesAud(a));
+  toast("Audience applied — every test now runs on this group.");
+}
+
+function clearAudience() {
+  aud.filter = null;
+  aud.sel = {};
+  hide(els.audPill);
+  map.setAudienceDim(null);
+  if (audBuilt) {
+    els.audGroups.querySelectorAll(".aud-chip.on").forEach((b) => b.classList.remove("on"));
+    els.audReach.textContent = "everyone · whole city";
+  }
+}
+
+els.audBtn.addEventListener("click", () => (audOpen() ? closeAud() : openAud()));
+els.audClose.addEventListener("click", closeAud);
+els.audUse.addEventListener("click", applyAudience);
+els.audClear.addEventListener("click", clearAudience);
+els.audPillX.addEventListener("click", clearAudience);
+
+// ── campaign brief (optional, shown while composing) ──────────────────────
+function currentBrief() {
+  const b = {
+    product: $("brief-product").value.trim(),
+    objective: $("brief-objective").value,
+    channel: $("brief-channel").value,
+    price_note: $("brief-price").value.trim(),
+  };
+  return Object.values(b).some(Boolean) ? b : null;
+}
+
 // ── ask composer (multiline) ───────────────────────────────────────────
 // The composer opens at exactly one line and expands only HORIZONTALLY; it grows
 // vertically solely when the typed text wraps past a single line.
@@ -345,6 +497,7 @@ function openInput() {
   hide(els.summary);
   hide(els.resultCard);
   setAsk("input");
+  show(els.briefBar);
   state.phase = "idle";
   setIdleStatus();
   requestAnimationFrame(() => { els.askInput.value = ""; els.askInput.style.height = LINE_H + "px"; els.askInput.focus(); });
@@ -352,6 +505,7 @@ function openInput() {
 
 function closeInput() {
   setAsk("idle");
+  hide(els.briefBar);
   els.askInput.value = "";
   els.askInput.style.height = LINE_H + "px";
   els.askInput.blur();
@@ -410,6 +564,7 @@ async function runPrediction(question) {
   const signal = state.abort.signal;
   state.phase = "waiting";
   setAsk("busy");
+  hide(els.briefBar);
   els.askInput.blur();
 
   els.summaryLabel.textContent = "READING";
@@ -452,22 +607,27 @@ async function runPrediction(question) {
     if (myReq !== state.reqId) { api.deleteBranch(branch.branch_id); return; }
     state.branchId = branch.branch_id;
 
+    // the active audience + brief ride along on every consumer test
+    const audienceArgs = aud.filter ? { audience: aud.filter } : {};
+    const brief = currentBrief();
+    const briefArgs = brief ? { brief } : {};
+
     let result;            // shape used by the reveal (p_yes + sample_rationales)
     let bundle = null;     // consumer bundle (test-message / ab-test) for the report card
     if (framing === "consumer" && variants) {
       bundle = await api.abTest(state.branchId, {
-        variants, context: description, model: PREDICT.model,
+        variants, context: description, model: PREDICT.model, ...audienceArgs, ...briefArgs,
       }, signal);
       result = bundle.variants[bundle.winner.index].result;
     } else if (framing === "consumer") {
       bundle = await api.testMessage(state.branchId, {
-        message: pollQuestion, context: description, model: PREDICT.model,
+        message: pollQuestion, context: description, model: PREDICT.model, ...audienceArgs, ...briefArgs,
       }, signal);
       result = bundle.result;
     } else {
       result = await api.poll(state.branchId, {
         question: pollQuestion, description, framing, ...(options ? { options } : {}),
-        as_of_date: PREDICT.as_of_date, model: PREDICT.model,
+        as_of_date: PREDICT.as_of_date, model: PREDICT.model, ...audienceArgs,
       }, signal);
     }
     if (myReq !== state.reqId) return;
@@ -630,6 +790,37 @@ function segmentChips(segments) {
     ${avoid.length ? `<div class="res-why-label">message repels</div><div class="seg-row">${avoid.map(chip).join("")}</div>` : ""}`;
 }
 
+// 3-stage funnel graphic: attention → relevance → intent with drop-off deltas
+function funnelBlock(funnel) {
+  if (!funnel) return "";
+  const stages = [
+    ["notice it", funnel.attention],
+    ["feels relevant", funnel.relevance],
+    ["would act", funnel.intent],
+  ];
+  let prev = null;
+  const rows = stages.map(([label, p]) => {
+    const pct = Math.round((p ?? 0) * 100);
+    const drop = prev == null ? "" : `<span class="funnel-drop">−${Math.max(0, Math.round((prev - p) * 100))}</span>`;
+    prev = p;
+    return `
+      <div class="funnel-row">
+        <span class="funnel-label">${label}</span>
+        <div class="funnel-track"><div class="funnel-fill" style="width:${pct}%"></div></div>
+        <span class="funnel-pct">${pct}%${drop}</span>
+      </div>`;
+  }).join("");
+  return `<div class="res-why-label">the funnel</div><div class="funnel">${rows}</div>`;
+}
+
+// "tested on: …" line when an audience filter was active for this test
+function testedOnLine() {
+  if (!aud.filter) return "";
+  const r = aud.reach;
+  const reach = r ? ` · ~${r.weighted_reach >= 1000 ? Math.round(r.weighted_reach / 1000) + "k" : Math.round(r.weighted_reach)} people` : "";
+  return `<div class="res-audience">tested on: ${escapeHtml(audHumanLabel())}${reach}</div>`;
+}
+
 // copy the ad-platform targeting spec for a completed test to the clipboard
 async function copyTargetingSpec(pollId, btn) {
   try {
@@ -663,6 +854,8 @@ function showConsumerResults(bundle) {
       <div class="res-bar-no" style="width:${100 - pct}%"></div>
     </div>
     <div class="res-meta">${n.toLocaleString()} synthetic residents · 95% CI ${ciLow}–${ciHigh}% · synthetic-panel estimate</div>
+    ${testedOnLine()}
+    ${funnelBlock(r.funnel)}
     ${segmentChips(r.segments)}
     ${rationales.length ? `<div class="res-why">
       <div class="res-why-label">what people said</div>
@@ -708,6 +901,8 @@ function showAbResults(bundle) {
     <div class="res-q">A/B test · ${bundle.variants.length} variants · winner: <b>${escapeHtml(bundle.winner.label)}</b></div>
     <div class="res-options">${rows}</div>
     <div class="res-meta">${(ranked[0]?.result?.n_agents ?? map.agents.length).toLocaleString()} synthetic residents per variant · synthetic-panel estimate</div>
+    ${testedOnLine()}
+    ${funnelBlock(bundle.variants[bundle.winner.index]?.result?.funnel)}
     ${splits ? `<div class="res-why">
       <div class="res-why-label">where the ranking flips</div>
       <ul>${splits}</ul>
@@ -850,6 +1045,7 @@ document.addEventListener("mousedown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (aboutOpen()) closeAbout();
+    else if (audOpen()) closeAud();
     else if (charOpen()) closeCharCard();
     else if (isBusy()) cancelPrediction();
     else if (state.phase === "results") dismissResults();
