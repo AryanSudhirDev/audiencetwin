@@ -67,9 +67,34 @@
 
       <div id="result-card" class="result-card hidden" role="dialog" aria-modal="false" aria-label="Prediction result"></div>
 
-      <!-- optional campaign brief (shown while composing a test) -->
-      <div id="brief-bar" class="brief-bar hidden">
-        <input id="brief-product" class="brief-field" type="text" placeholder="product (optional)" autocomplete="off" />
+      <div class="dock-row">
+        <!-- audience builder toggle (balances the info button; the studio trigger stays centered) -->
+        <button id="aud-btn" class="info-btn aud-btn" aria-label="Build target audience" title="Audience builder">⌖</button>
+        <div id="ask" class="ask" data-state="idle" role="button" tabindex="0" aria-label="Open the campaign studio">
+          <svg class="ask-search" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2" />
+            <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M15 15l4.5 4.5" />
+          </svg>
+          <span id="ask-label" class="ask-label">open studio</span>
+        </div>
+        <button id="info-btn" class="info-btn" aria-label="About audience twin" title="About">?</button>
+      </div>
+    </div>
+
+    <!-- campaign studio: the full test workspace (message · variants · brief · audience) -->
+    <div id="studio-scrim" class="about-scrim hidden"></div>
+    <div id="studio" class="studio hidden" role="dialog" aria-modal="true" aria-label="Campaign studio">
+      <button id="studio-close" class="about-close" aria-label="Close">×</button>
+      <div class="studio-title">campaign studio</div>
+
+      <div class="studio-label">message <span class="studio-sub">— one line per variant runs an instant A/B (2–5)</span></div>
+      <textarea id="ask-input" class="studio-input" rows="6" autocomplete="off" spellcheck="false"
+                placeholder="Paste ad copy, a tagline, or a launch announcement…&#10;&#10;Fresh dinners, zero cleanup.&#10;Chef-quality meals for less than takeout."
+                aria-label="Marketing message or variants"></textarea>
+
+      <div class="studio-label">campaign brief <span class="studio-sub">— optional; the panel reacts to the campaign, not just the copy</span></div>
+      <div class="studio-brief">
+        <input id="brief-product" class="brief-field" type="text" placeholder="product" autocomplete="off" />
         <select id="brief-objective" class="brief-field">
           <option value="">objective…</option>
           <option value="awareness">awareness</option>
@@ -84,24 +109,18 @@
           <option value="email">email</option>
           <option value="podcast ad">podcast ad</option>
         </select>
-        <input id="brief-price" class="brief-field" type="text" placeholder="price note (optional)" autocomplete="off" />
+        <input id="brief-price" class="brief-field" type="text" placeholder="price note" autocomplete="off" />
       </div>
 
-      <div class="dock-row">
-        <!-- audience builder toggle (balances the info button; ask stays centered) -->
-        <button id="aud-btn" class="info-btn aud-btn" aria-label="Build target audience" title="Audience builder">⌖</button>
-        <div id="ask" class="ask" data-state="idle">
-          <svg class="ask-search" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2" />
-            <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M15 15l4.5 4.5" />
-          </svg>
-          <span id="ask-label" class="ask-label">test</span>
-          <textarea id="ask-input" class="ask-input" rows="1" autocomplete="off" spellcheck="false"
-                    placeholder="paste ad copy to test — or 2–5 tagline variants, one per line (polls & predictions work too)"
-                    aria-label="Test a marketing message"></textarea>
-          <kbd class="ask-enter" aria-hidden="true">↵</kbd>
-        </div>
-        <button id="info-btn" class="info-btn" aria-label="About sim francisco" title="About">?</button>
+      <div class="studio-label">audience</div>
+      <div class="studio-aud">
+        <span id="studio-aud-text">everyone · whole city</span>
+        <button id="studio-aud-edit" class="btn" type="button">⌖ edit audience</button>
+      </div>
+
+      <div class="studio-actions">
+        <span class="studio-hint">⌘↵ runs the test</span>
+        <button id="studio-run" class="btn btn-primary" type="button">Run test</button>
       </div>
     </div>
 
@@ -149,7 +168,7 @@
       <div id="aud-reach" class="aud-reach">everyone · whole city</div>
       <div id="aud-groups" class="aud-groups"></div>
       <div class="aud-actions">
-        <button id="aud-use" class="btn btn-primary">Use this audience</button>
+        <button id="aud-use" class="btn btn-primary">Done</button>
         <button id="aud-clear" class="btn">Clear</button>
       </div>
     </div>

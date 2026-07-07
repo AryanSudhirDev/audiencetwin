@@ -536,7 +536,7 @@ body {
 /* ── AudienceTwin v2: audience builder ── */
 .aud-btn { font-size: 19px; }
 .aud-panel {
-  position: absolute; left: 20px; top: 84px; bottom: 96px; z-index: 24;
+  position: absolute; left: 20px; top: 84px; bottom: 96px; z-index: 46;  /* above the studio */
   width: min(320px, calc(100vw - 40px));
   display: flex; flex-direction: column;
   background: var(--glass-strong);
@@ -621,3 +621,46 @@ select.brief-field option { background: #0C1424; color: var(--ink); }
   font-size: 12px; font-weight: 600; color: var(--neutral);
   margin: -2px 0 10px;
 }
+
+/* ── AudienceTwin v2.1: campaign studio (the full test workspace) ── */
+.studio {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 42;
+  width: min(640px, calc(100vw - 28px));
+  max-height: 86vh; overflow-y: auto;
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur-lg); -webkit-backdrop-filter: var(--blur-lg);
+  border: 1px solid var(--glass-edge); border-radius: 18px; box-shadow: var(--neu-lg);
+  padding: 22px 24px 18px;
+  animation: dropIn var(--t-mid) var(--ease-pop);
+}
+.studio-title {
+  font-family: var(--font-title); font-size: 22px; font-weight: 600;
+  letter-spacing: .02em; color: var(--ink); margin-bottom: 14px;
+}
+.studio-label {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink-soft); margin: 14px 0 7px;
+}
+.studio-label:first-of-type { margin-top: 0; }
+.studio-sub { font-weight: 500; letter-spacing: .02em; text-transform: none; opacity: .8; }
+.studio-input {
+  width: 100%; min-height: 130px; max-height: 38vh; resize: vertical;
+  font-family: var(--font); font-size: 14.5px; font-weight: 500; line-height: 1.5;
+  color: var(--ink); background: rgba(234, 242, 255, 0.05);
+  border: 1px solid var(--glass-edge); border-radius: 12px;
+  padding: 12px 14px; outline: none;
+}
+.studio-input:focus { border-color: rgba(93, 225, 255, 0.45); box-shadow: 0 0 0 3px rgba(93, 225, 255, 0.10); }
+.studio-input::placeholder { color: var(--ink-soft); opacity: .75; }
+.studio-brief { display: flex; flex-wrap: wrap; gap: 7px; }
+.studio-brief .brief-field { flex: 1 1 130px; }
+.studio-aud {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 13px; font-weight: 600; color: var(--neutral);
+  padding: 9px 12px; border-radius: 11px;
+  background: rgba(93, 225, 255, 0.07); border: 1px solid rgba(93, 225, 255, 0.18);
+}
+.studio-aud span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.studio-aud .btn { flex: none; }
+.studio-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 16px; }
+.studio-hint { font-size: 11px; font-weight: 600; color: var(--ink-soft); }

@@ -53,7 +53,12 @@ const els = {
   audPill: $("aud-pill"),
   audPillText: $("aud-pill-text"),
   audPillX: $("aud-pill-x"),
-  briefBar: $("brief-bar"),
+  studio: $("studio"),
+  studioScrim: $("studio-scrim"),
+  studioClose: $("studio-close"),
+  studioRun: $("studio-run"),
+  studioAudText: $("studio-aud-text"),
+  studioAudEdit: $("studio-aud-edit"),
 };
 
 const map = new SFMap(els.canvas);
@@ -90,11 +95,11 @@ async function requestChatter(ids) {
 map.onNeedChatter = requestChatter;
 
 const isBusy = () => state.phase === "waiting" || state.phase === "reveal";
-const inputOpen = () => els.ask.dataset.state === "input";
+const inputOpen = () => !els.studio.classList.contains("hidden");
 
 function setAsk(s) {
   els.ask.dataset.state = s;
-  els.askLabel.textContent = s === "busy" ? "testing…" : "test";
+  els.askLabel.textContent = s === "busy" ? "testing…" : "open studio";
 }
 
 function cleanupBranch() {
@@ -381,6 +386,9 @@ function buildAudPanel() {
       const i = on.indexOf(v);
       if (i >= 0) on.splice(i, 1); else on.push(v);
       btn.classList.toggle("on", i < 0);
+      // LIVE: the selection IS the audience — the city dims as you click,
+      // the pill + studio line follow, and the weighted reach re-sizes.
+      syncAudienceUI();
       scheduleReach();
     });
   });
@@ -401,6 +409,7 @@ async function updateReach() {
     aud.reach = r;
     const people = r.weighted_reach >= 1000 ? `${Math.round(r.weighted_reach / 1000)}k` : `${Math.round(r.weighted_reach)}`;
     els.audReach.textContent = `~${people} people · ${Math.round(r.share_of_population * 100)}% of the city · ${r.matched.toLocaleString()} panelists`;
+    syncAudienceUI();      // fold the fresh reach into the pill + studio line
   } catch (err) {
     els.audReach.textContent = `couldn't size: ${err.message}`;
   }
@@ -432,32 +441,40 @@ function agentMatchesAud(a) {
   return true;
 }
 
-function applyAudience() {
+// The selection is live: dimming, the pill, and the studio's audience line all
+// update on every chip click. aud.filter mirrors the current selection.
+function syncAudienceUI() {
   aud.filter = audFilterString();
-  if (!aud.filter) { clearAudience(); return; }
-  els.audPillText.textContent = audHumanLabel();
-  show(els.audPill);
-  closeAud();
-  map.setAudienceDim((a) => agentMatchesAud(a));
-  toast("Audience applied — every test now runs on this group.");
+  if (aud.filter) {
+    els.audPillText.textContent = audHumanLabel();
+    show(els.audPill);
+    map.setAudienceDim((a) => agentMatchesAud(a));
+  } else {
+    hide(els.audPill);
+    map.setAudienceDim(null);
+  }
+  const reachBit = aud.reach && aud.filter
+    ? ` · ~${aud.reach.weighted_reach >= 1000 ? Math.round(aud.reach.weighted_reach / 1000) + "k" : Math.round(aud.reach.weighted_reach)} people`
+    : "";
+  els.studioAudText.textContent = aud.filter ? `${audHumanLabel()}${reachBit}` : "everyone · whole city";
 }
 
 function clearAudience() {
-  aud.filter = null;
   aud.sel = {};
-  hide(els.audPill);
-  map.setAudienceDim(null);
+  aud.reach = null;
   if (audBuilt) {
     els.audGroups.querySelectorAll(".aud-chip.on").forEach((b) => b.classList.remove("on"));
     els.audReach.textContent = "everyone · whole city";
   }
+  syncAudienceUI();
 }
 
 els.audBtn.addEventListener("click", () => (audOpen() ? closeAud() : openAud()));
 els.audClose.addEventListener("click", closeAud);
-els.audUse.addEventListener("click", applyAudience);
+els.audUse.addEventListener("click", closeAud);       // selection is already live
 els.audClear.addEventListener("click", clearAudience);
 els.audPillX.addEventListener("click", clearAudience);
+els.studioAudEdit.addEventListener("click", () => openAud());
 
 // ── campaign brief (optional, shown while composing) ──────────────────────
 function currentBrief() {
@@ -470,44 +487,30 @@ function currentBrief() {
   return Object.values(b).some(Boolean) ? b : null;
 }
 
-// ── ask composer (multiline) ───────────────────────────────────────────
-// The composer opens at exactly one line and expands only HORIZONTALLY; it grows
-// vertically solely when the typed text wraps past a single line.
-const LINE_H = 24;
-function autoGrow() {
-  const ta = els.askInput;
-  ta.style.height = LINE_H + "px";          // reset to one line, then measure
-  const sh = ta.scrollHeight;
-  if (sh > LINE_H + 1) {
-    const cap = Math.round(window.innerHeight * 0.4);
-    const h = Math.min(sh, cap);
-    ta.style.height = h + "px";
-    ta.style.overflowY = h >= cap ? "auto" : "hidden";
-  } else {
-    ta.style.overflowY = "hidden";
-  }
-}
-
-function openInput() {
+// ── campaign studio (the full test workspace) ─────────────────────────────
+// Opened from the center dock button. Holds the big message/variants box, the
+// brief fields, and the audience summary. `prefill` (optional) seeds the box.
+function openInput(prefill) {
   if (isBusy()) return;
-  if (state.phase === "error" || !state.simId) { toast("Predictions need the backend — it's currently unreachable."); return; }
+  if (state.phase === "error" || !state.simId) { toast("Tests need the backend — it's currently unreachable."); return; }
   cleanupBranch();
   map.clearVerdicts();
   closeCharCard();
   hide(els.summary);
   hide(els.resultCard);
   setAsk("input");
-  show(els.briefBar);
+  syncAudienceUI();
+  show(els.studioScrim);
+  show(els.studio);
   state.phase = "idle";
   setIdleStatus();
-  requestAnimationFrame(() => { els.askInput.value = ""; els.askInput.style.height = LINE_H + "px"; els.askInput.focus(); });
+  requestAnimationFrame(() => { if (prefill != null) els.askInput.value = prefill; els.askInput.focus(); });
 }
 
 function closeInput() {
   setAsk("idle");
-  hide(els.briefBar);
-  els.askInput.value = "";
-  els.askInput.style.height = LINE_H + "px";
+  hide(els.studio);
+  hide(els.studioScrim);
   els.askInput.blur();
 }
 
@@ -564,7 +567,8 @@ async function runPrediction(question) {
   const signal = state.abort.signal;
   state.phase = "waiting";
   setAsk("busy");
-  hide(els.briefBar);
+  hide(els.studio);
+  hide(els.studioScrim);
   els.askInput.blur();
 
   els.summaryLabel.textContent = "READING";
@@ -945,11 +949,7 @@ function showRephrase(parsed, question) {
   show(els.resultCard);
   // clicking an example pre-fills the composer with it, ready to submit
   els.resultCard.querySelectorAll(".res-example").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const text = btn.textContent;
-      openInput();
-      requestAnimationFrame(() => { els.askInput.value = text; els.askInput.focus(); autoGrow(); });
-    });
+    btn.addEventListener("click", () => openInput(btn.textContent));
   });
   wireResultActions();
 }
@@ -976,11 +976,13 @@ els.ask.addEventListener("click", () => {
   openInput();
 });
 
-// multiline composer: Enter submits, Shift+Enter inserts a newline
+// studio: plain Enter makes a new variant line; ⌘/Ctrl+Enter runs the test
 els.askInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runPrediction(els.askInput.value); }
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); runPrediction(els.askInput.value); }
 });
-els.askInput.addEventListener("input", autoGrow);
+els.studioRun.addEventListener("click", () => runPrediction(els.askInput.value));
+els.studioClose.addEventListener("click", closeInput);
+els.studioScrim.addEventListener("click", closeInput);
 
 els.returnBtn.addEventListener("click", () => { map.returnToOverview(); });
 
@@ -1037,10 +1039,7 @@ els.infoBtn.addEventListener("click", openAbout);
 els.aboutClose.addEventListener("click", closeAbout);
 els.aboutScrim.addEventListener("click", closeAbout);
 
-// click outside the dock collapses an open composer
-document.addEventListener("mousedown", (e) => {
-  if (inputOpen() && !els.dock.contains(e.target)) closeInput();
-});
+// (studio is modal: its scrim + × + Escape close it)
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
