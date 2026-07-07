@@ -62,6 +62,7 @@ mod tests {
             economic: -0.3, social: -0.4, trust: 0.0, change: 0.1,
             s_housing: 0.7, s_crime: 0.5, s_homeless: 0.6, s_cost: 0.7,
             s_environment: 0.6, s_immigration: 0.3,
+            ..Default::default()
         }
     }
 

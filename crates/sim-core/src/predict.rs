@@ -23,6 +23,11 @@ pub enum Framing {
     /// The agent picks among N labelled options (multi-candidate markets, lifestyle
     /// and preference questions). Uses Poll.options; result is a distribution.
     Options,
+    /// The agent judges a marketing message / ad / product pitch: p_yes is the
+    /// probability the message resonates enough that they would consider acting
+    /// (click / try / buy). Binary like Vote/Belief; grounded in the persona's
+    /// lifestyle + spending layer rather than the electorate framing.
+    Consumer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -102,6 +107,48 @@ pub struct PollResult {
     /// Empty for binary polls (use p_yes).
     #[serde(default)]
     pub p_distribution: Vec<(String, f64)>,
+    /// For Framing::Consumer: discovered audience segments (hot + avoid), each with
+    /// an exportable targeting spec. Empty for other framings.
+    #[serde(default)]
+    pub segments: Vec<Segment>,
+}
+
+/// A discovered audience segment: one demographic archetype whose predicted response
+/// to the tested message is strong (kind="core") or strongly negative (kind="avoid").
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Segment {
+    /// Human-readable deterministic label, e.g. "25-34 · asian · graduate · q4 · renters".
+    pub label: String,
+    /// "core" (target these) or "avoid" (message repels them).
+    pub kind: String,
+    pub p_yes: f64,
+    /// PUMS-weighted population this archetype represents.
+    pub weighted_size: f64,
+    /// weighted_size / total population weight.
+    pub share_of_population: f64,
+    pub n_agents: usize,
+    /// The archetype's rationale from the LLM pass (may be empty on batch failure).
+    pub rationale: String,
+    pub targeting: TargetingSpec,
+}
+
+/// Ad-platform-ready targeting filters derived from the archetype key. Only the
+/// dimensions actually pinned at the clustering level used are present.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct TargetingSpec {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age_band: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub race_eth: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub education: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub income_quintile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tenure: Option<String>,
+    pub geo: String,
+    /// One-line human-readable brief for a media buyer.
+    pub brief: String,
 }
 
 /// Likely-voter propensity in [0.05, 0.97] by demographic (BRIEF §4.3). Older,
@@ -130,6 +177,9 @@ pub fn turnout_propensity(a: &Agent, income_q: usize) -> f64 {
 }
 
 struct Cluster {
+    key: String,
+    /// Coarsening level the key was built at (0 = full 6-part key … 3 = 2-part).
+    level: usize,
     rep_idx: usize,
     member_idx: Vec<usize>,
 }
@@ -146,7 +196,9 @@ fn cluster_agents(pop: &Population, max_clusters: usize) -> Vec<Cluster> {
         if map.len() <= max_clusters || level == 3 {
             let mut clusters: Vec<Cluster> = map
                 .into_iter()
-                .map(|(_key, member_idx)| Cluster {
+                .map(|(key, member_idx)| Cluster {
+                    key,
+                    level,
                     rep_idx: member_idx[0],
                     member_idx,
                 })
@@ -159,6 +211,93 @@ fn cluster_agents(pop: &Population, max_clusters: usize) -> Vec<Cluster> {
         }
     }
     unreachable!()
+}
+
+/// Translate an archetype key back into targeting filters. The key's parts depend on
+/// the coarsening level (see `archetype_key_level`).
+fn targeting_from_key(key: &str, level: usize, geo: &str) -> TargetingSpec {
+    let parts: Vec<&str> = key.split('|').collect();
+    let mut t = TargetingSpec { geo: geo.to_string(), ..Default::default() };
+    let tenure_label = |s: &str| if s == "own" { "homeowners" } else { "renters" }.to_string();
+    match level {
+        0 if parts.len() == 6 => {
+            t.age_band = Some(parts[0].into());
+            t.race_eth = Some(parts[1].into());
+            t.education = Some(parts[2].into());
+            t.income_quintile = Some(parts[3].into());
+            t.tenure = Some(tenure_label(parts[4]));
+        }
+        1 if parts.len() == 4 => {
+            t.age_band = Some(parts[0].into());
+            t.race_eth = Some(parts[1].into());
+            t.education = Some(parts[2].into());
+            t.tenure = Some(tenure_label(parts[3]));
+        }
+        2 if parts.len() == 3 => {
+            t.age_band = Some(parts[0].into());
+            t.race_eth = Some(parts[1].into());
+            t.education = Some(parts[2].into());
+        }
+        _ if parts.len() >= 2 => {
+            t.age_band = Some(parts[0].into());
+            t.education = Some(parts[1].into());
+        }
+        _ => {}
+    }
+    let mut bits: Vec<String> = Vec::new();
+    if let Some(a) = &t.age_band { bits.push(format!("ages {a}")); }
+    if let Some(r) = &t.race_eth { bits.push(r.clone()); }
+    if let Some(e) = &t.education { bits.push(format!("{e} education")); }
+    if let Some(q) = &t.income_quintile { bits.push(format!("income {q}")); }
+    if let Some(ten) = &t.tenure { bits.push(ten.clone()); }
+    t.brief = format!("{} in {}", bits.join(", "), geo);
+    t
+}
+
+/// Post-pass over the per-archetype probabilities: the strongest responders become
+/// "core" target segments, the strongest detractors "avoid" segments. Pure code —
+/// no extra LLM calls; sizes use PUMS weights.
+fn discover_segments(
+    pop: &Population,
+    clusters: &[Cluster],
+    p_by_cluster: &[f64],
+    rationale: &[String],
+) -> Vec<Segment> {
+    let total_w: f64 = pop.agents.iter().map(|a| a.weight()).sum();
+    let mut rows: Vec<(usize, f64, f64)> = clusters
+        .iter()
+        .enumerate()
+        .map(|(ci, c)| {
+            let w: f64 = c.member_idx.iter().map(|&i| pop.agents[i].weight()).sum();
+            (ci, p_by_cluster[ci], w)
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut push = |ci: usize, p: f64, w: f64, kind: &str| {
+        let c = &clusters[ci];
+        let t = targeting_from_key(&c.key, c.level, &pop.profile.prompt_name);
+        out.push(Segment {
+            label: c.key.replace('|', " · "),
+            kind: kind.into(),
+            p_yes: p,
+            weighted_size: w,
+            share_of_population: if total_w > 0.0 { w / total_w } else { 0.0 },
+            n_agents: c.member_idx.len(),
+            rationale: rationale[ci].clone(),
+            targeting: t,
+        });
+    };
+    // core: p >= 0.65, ranked by expected reach (p × weight), top 5
+    rows.sort_by(|a, b| (b.1 * b.2).partial_cmp(&(a.1 * a.2)).unwrap_or(std::cmp::Ordering::Equal));
+    for &(ci, p, w) in rows.iter().filter(|r| r.1 >= 0.65).take(5) {
+        push(ci, p, w, "core");
+    }
+    // avoid: p <= 0.35, ranked by weight (biggest repelled groups first), top 3
+    rows.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    for &(ci, p, w) in rows.iter().filter(|r| r.1 <= 0.35).take(3) {
+        push(ci, p, w, "avoid");
+    }
+    out
 }
 
 fn archetype_key_level(a: &Agent, cutoffs: &[f64; 4], level: usize) -> String {
@@ -206,6 +345,7 @@ impl Engine {
             Framing::Vote => profile.vote_prompt(),
             Framing::Belief => profile.belief_prompt(),
             Framing::Options => profile.options_prompt(),
+            Framing::Consumer => profile.consumer_prompt(),
         }
     }
 
@@ -228,6 +368,17 @@ impl Engine {
             Framing::Belief => {
                 s.push_str(&format!("Event in question: {}\n", poll.question));
                 s.push_str(&format!("Context (neutral): {}\n\n", poll.description));
+            }
+            Framing::Consumer => {
+                s.push_str(&format!("Marketing message being tested: {}\n", poll.question));
+                if !poll.description.is_empty() {
+                    s.push_str(&format!("Product / campaign context: {}\n", poll.description));
+                }
+                s.push_str(
+                    "A YES means the message resonates with this resident — it catches their \
+attention, feels like it speaks to their life, and they would plausibly act on it \
+(click, visit, try, or buy).\n\n",
+                );
             }
             Framing::Options => {
                 s.push_str(&format!("Question: {}\n", poll.question));
@@ -391,6 +542,7 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
                 n_llm_calls: calls,
                 sample_rationales,
                 p_distribution,
+                segments: Vec::new(),
             });
         }
 
@@ -450,6 +602,13 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
             .cloned()
             .collect();
 
+        // Consumer polls additionally surface targetable audience segments.
+        let segments = if matches!(poll.framing, Framing::Consumer) {
+            discover_segments(pop, &clusters, &p_by_cluster, &rationale)
+        } else {
+            Vec::new()
+        };
+
         Ok(PollResult {
             question: poll.question.clone(),
             as_of_date: poll.as_of_date.clone(),
@@ -465,6 +624,7 @@ p_yes is a probability between 0 and 1. Be realistic and calibrated to {city_nam
             n_llm_calls: calls,
             sample_rationales,
             p_distribution: Vec::new(),
+            segments,
         })
     }
 
@@ -591,5 +751,71 @@ mod tests {
         assert!(clusters.len() <= 80, "got {}", clusters.len());
         let total: usize = clusters.iter().map(|c| c.member_idx.len()).sum();
         assert_eq!(total, 1500);
+    }
+
+    #[test]
+    fn segments_split_core_and_avoid_with_valid_targeting() {
+        let recs: Vec<PumsRecord> = (0..400)
+            .map(|i| rec(20 + (i % 60) as u8, 16 + (i % 9) as u8, 10000.0 + (i as f64) * 900.0))
+            .collect();
+        let pop = build_population(&recs, 400, 7, None);
+        let clusters = cluster_agents(&pop, 40);
+        // synthetic archetype probabilities: alternate hot / cold / lukewarm
+        let p: Vec<f64> = (0..clusters.len())
+            .map(|i| match i % 3 {
+                0 => 0.85,
+                1 => 0.15,
+                _ => 0.5,
+            })
+            .collect();
+        let rat: Vec<String> = (0..clusters.len()).map(|i| format!("r{i}")).collect();
+        let segs = discover_segments(&pop, &clusters, &p, &rat);
+        assert!(!segs.is_empty());
+        assert!(segs.iter().filter(|s| s.kind == "core").count() <= 5);
+        assert!(segs.iter().filter(|s| s.kind == "avoid").count() <= 3);
+        for s in &segs {
+            match s.kind.as_str() {
+                "core" => assert!(s.p_yes >= 0.65, "core p {}", s.p_yes),
+                "avoid" => assert!(s.p_yes <= 0.35, "avoid p {}", s.p_yes),
+                k => panic!("unexpected kind {k}"),
+            }
+            assert!(s.weighted_size > 0.0);
+            assert!((0.0..=1.0).contains(&s.share_of_population));
+            assert!(!s.targeting.brief.is_empty());
+            assert!(s.targeting.age_band.is_some(), "key {:?} lost age", s.label);
+        }
+    }
+
+    #[test]
+    fn targeting_key_parses_at_every_level() {
+        let t0 = targeting_from_key("25-34|asian|graduate|q4|rent|cit", 0, "San Francisco");
+        assert_eq!(t0.age_band.as_deref(), Some("25-34"));
+        assert_eq!(t0.income_quintile.as_deref(), Some("q4"));
+        assert_eq!(t0.tenure.as_deref(), Some("renters"));
+        let t2 = targeting_from_key("65+|white|ba", 2, "Miami");
+        assert_eq!(t2.education.as_deref(), Some("ba"));
+        assert!(t2.income_quintile.is_none());
+        let t3 = targeting_from_key("18-24|hs", 3, "Chicago");
+        assert_eq!(t3.age_band.as_deref(), Some("18-24"));
+        assert!(t3.brief.contains("Chicago"));
+    }
+
+    #[test]
+    fn consumer_axes_follow_demographics() {
+        // young low-income renter vs older high-income homeowner
+        let recs: Vec<PumsRecord> = (0..80).map(|_| rec(24, 16, 15000.0)).collect();
+        let pop = build_population(&recs, 80, 3, None);
+        let young = &pop.agents[0];
+        let recs2: Vec<PumsRecord> = (0..80).map(|_| rec(68, 22, 400000.0)).collect();
+        let pop2 = build_population(&recs2, 80, 3, None);
+        let older = &pop2.agents[0];
+        assert!(
+            young.values.price_sensitivity > older.values.price_sensitivity,
+            "{} vs {}",
+            young.values.price_sensitivity,
+            older.values.price_sensitivity
+        );
+        assert!(young.values.novelty > older.values.novelty);
+        assert!(older.values.brand_loyalty > young.values.brand_loyalty);
     }
 }

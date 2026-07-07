@@ -156,6 +156,26 @@ Use ONLY knowledge available on the given date. Respond with STRICT JSON only, n
         )
     }
 
+    /// Consumer-framing system prompt: judge a marketing message as this specific
+    /// resident. Grounded in the persona's lifestyle/spending layer (already part of
+    /// each profile's prose), not the electorate framing.
+    pub fn consumer_prompt(&self) -> String {
+        format!(
+            "You simulate individual {name} residents for a market-research model that tests \
+marketing messages before campaigns launch. Reason as the real person in each profile — their \
+age, job, income and money pressures, household, neighborhood, hobbies, spending habits, and \
+values. For the message being tested, estimate the probability that THIS resident finds it \
+genuinely resonant: it catches their attention, feels relevant to their actual life, and they \
+would plausibly act on it (click, visit, try, or buy). Most advertising washes over most \
+people — be realistic, not polite: probabilities under 0.2 are common, and only a message that \
+squarely hits this person's needs, budget, and taste deserves above 0.7. Judge the resident's \
+likely response, not whether the copy is well written, and ground every answer in who this \
+person actually is, not demographic stereotypes. \
+Use ONLY knowledge available on the given date. Respond with STRICT JSON only, no prose outside it.",
+            name = self.prompt_name,
+        )
+    }
+
     /// The hardcoded San Francisco profile (single source of truth for SF). Matches the
     /// original per-module SF constants exactly.
     pub fn sf() -> Self {

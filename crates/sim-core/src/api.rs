@@ -47,6 +47,9 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub sims: Arc<Mutex<HashMap<String, Arc<SimContext>>>>,
     pub model_ok: Arc<Mutex<Option<bool>>>,
+    /// Completed message-test / A/B-test result bundles, keyed by poll id, so the
+    /// frontend can re-fetch segments and download a targeting spec after the fact.
+    pub polls: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 pub struct SimContext {
@@ -86,6 +89,10 @@ pub fn router(state: AppState) -> Router {
         .route("/branches/:bid/agents", get(branch_agents))
         .route("/branches/:bid/chatter", post(branch_chatter))
         .route("/branches/:bid/poll", post(branch_poll))
+        .route("/branches/:bid/test-message", post(test_message))
+        .route("/branches/:bid/ab-test", post(ab_test))
+        .route("/polls/:pid/segments", get(poll_segments))
+        .route("/polls/:pid/export", get(poll_export))
         .route("/branches/:bid/predict-market", post(predict_market))
         .route("/branches/:bid/stream", get(branch_stream))
         .layer(cors)
@@ -94,12 +101,14 @@ pub fn router(state: AppState) -> Router {
 
 async fn root() -> impl IntoResponse {
     Json(json!({
-        "service": "sf-digital-twin",
+        "service": "audiencetwin",
         "docs": "see INTEGRATION.md",
         "endpoints": [
             "GET /health", "POST /simulations", "GET /simulations/{id}/demographics",
             "POST /simulations/{id}/branches", "GET /branches/{id}",
             "GET /branches/{id}/agents", "POST /branches/{id}/poll",
+            "POST /branches/{id}/test-message", "POST /branches/{id}/ab-test",
+            "GET /polls/{id}/segments", "GET /polls/{id}/export",
             "POST /branches/{id}/predict-market", "POST /simulations/{id}/reset-to-main",
             "DELETE /branches/{id}", "GET /branches/{id}/stream"
         ]
@@ -493,6 +502,217 @@ async fn branch_poll(State(st): State<AppState>, Path(bid): Path<String>, Json(r
     }
 }
 
+/// Test one marketing asset on the branch's synthetic market (Consumer framing).
+/// Returns resonance + CI + demographic breakdowns + discovered target segments,
+/// and registers the bundle under a poll id for later /polls/{id}/segments|export.
+async fn test_message(State(st): State<AppState>, Path(bid): Path<String>, Json(req): Json<Value>) -> impl IntoResponse {
+    let (ctx, _bs) = match find_branch(&st, &bid) {
+        Some(x) => x,
+        None => return (StatusCode::NOT_FOUND, Json(json!({"error":"branch not found"}))).into_response(),
+    };
+    let message = req.get("message").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if message.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"message required"}))).into_response();
+    }
+    let poll = consumer_poll(&req, &message);
+    match st.engine.run_poll(&ctx.population, &poll).await {
+        Ok(res) => {
+            let poll_id = format!("poll-{}", short_hash(&format!("{bid}|{message}|{}", poll.as_of_date)));
+            let bundle = json!({
+                "poll_id": poll_id,
+                "kind": "test-message",
+                "branch_id": bid,
+                "city": ctx.city.profile.slug,
+                "message": message,
+                "result": res,
+            });
+            st.polls.lock().unwrap().insert(poll_id.clone(), bundle.clone());
+            Json(bundle).into_response()
+        }
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("test failed: {e}")}))).into_response(),
+    }
+}
+
+/// A/B/n test: run the Consumer poll once per variant (concurrently) and rank.
+/// Returns per-variant results, the overall winner, and the per-demographic winner
+/// wherever a variant beats the others within a breakdown group.
+async fn ab_test(State(st): State<AppState>, Path(bid): Path<String>, Json(req): Json<Value>) -> impl IntoResponse {
+    let (ctx, _bs) = match find_branch(&st, &bid) {
+        Some(x) => x,
+        None => return (StatusCode::NOT_FOUND, Json(json!({"error":"branch not found"}))).into_response(),
+    };
+    let variants: Vec<String> = req
+        .get("variants")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    if variants.len() < 2 || variants.len() > 5 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"variants must be 2-5 non-empty strings"}))).into_response();
+    }
+    let futs = variants.iter().map(|v| {
+        let poll = consumer_poll(&req, v);
+        let engine = st.engine.clone();
+        let pop = ctx.population.clone();
+        async move { engine.run_poll(&pop, &poll).await }
+    });
+    let results = futures::future::join_all(futs).await;
+    let mut rows = Vec::new();
+    for (i, r) in results.into_iter().enumerate() {
+        match r {
+            Ok(res) => rows.push((variants[i].clone(), res)),
+            Err(e) => {
+                return (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("variant {i} failed: {e}")}))).into_response()
+            }
+        }
+    }
+    // overall winner = highest weighted resonance
+    let winner_idx = rows
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1 .1.p_yes.partial_cmp(&b.1 .1.p_yes).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    // per-demographic winners: for each breakdown dim+key, which variant leads
+    let mut segment_winners: Vec<Value> = Vec::new();
+    for dim in ["age", "race", "educ", "income_q", "tenure"] {
+        let mut keys: Vec<String> = Vec::new();
+        for (_, res) in &rows {
+            if let Some(b) = res.breakdowns.get(dim) {
+                for d in b {
+                    if !keys.contains(&d.key) {
+                        keys.push(d.key.clone());
+                    }
+                }
+            }
+        }
+        for key in keys {
+            let mut best: Option<(usize, f64)> = None;
+            for (vi, (_, res)) in rows.iter().enumerate() {
+                if let Some(share) = res
+                    .breakdowns
+                    .get(dim)
+                    .and_then(|b| b.iter().find(|d| d.key == key))
+                    .map(|d| d.yes_share)
+                {
+                    if best.map(|(_, s)| share > s).unwrap_or(true) {
+                        best = Some((vi, share));
+                    }
+                }
+            }
+            if let Some((vi, share)) = best {
+                segment_winners.push(json!({
+                    "dimension": dim, "group": key,
+                    "winner": vi, "winner_label": variant_label(vi),
+                    "resonance": share,
+                }));
+            }
+        }
+    }
+    let poll_id = format!("poll-{}", short_hash(&format!("{bid}|ab|{}", variants.join("‖"))));
+    let bundle = json!({
+        "poll_id": poll_id,
+        "kind": "ab-test",
+        "branch_id": bid,
+        "city": ctx.city.profile.slug,
+        "variants": rows.iter().enumerate().map(|(i, (text, res))| json!({
+            "label": variant_label(i), "text": text, "result": res,
+        })).collect::<Vec<_>>(),
+        "winner": { "index": winner_idx, "label": variant_label(winner_idx), "text": rows[winner_idx].0, "p_yes": rows[winner_idx].1.p_yes },
+        "segment_winners": segment_winners,
+    });
+    st.polls.lock().unwrap().insert(poll_id, bundle.clone());
+    Json(bundle).into_response()
+}
+
+/// Segments of a completed message test (re-fetchable by poll id).
+async fn poll_segments(State(st): State<AppState>, Path(pid): Path<String>) -> impl IntoResponse {
+    match st.polls.lock().unwrap().get(&pid) {
+        Some(b) => {
+            let segs = b.pointer("/result/segments").cloned().unwrap_or_else(|| {
+                // ab-test bundle: segments live under the winning variant
+                b.pointer("/winner/index")
+                    .and_then(|i| i.as_u64())
+                    .and_then(|i| b.pointer(&format!("/variants/{i}/result/segments")).cloned())
+                    .unwrap_or(Value::Array(vec![]))
+            });
+            Json(json!({"poll_id": pid, "segments": segs})).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, Json(json!({"error":"poll not found"}))).into_response(),
+    }
+}
+
+/// Ad-platform-ready targeting spec for a completed message test: the core segments
+/// as Meta/Google-style filter objects plus a human-readable media brief.
+async fn poll_export(State(st): State<AppState>, Path(pid): Path<String>) -> impl IntoResponse {
+    let bundle = match st.polls.lock().unwrap().get(&pid) {
+        Some(b) => b.clone(),
+        None => return (StatusCode::NOT_FOUND, Json(json!({"error":"poll not found"}))).into_response(),
+    };
+    let segs = bundle.pointer("/result/segments").cloned().or_else(|| {
+        bundle.pointer("/winner/index")
+            .and_then(|i| i.as_u64())
+            .and_then(|i| bundle.pointer(&format!("/variants/{i}/result/segments")).cloned())
+    }).unwrap_or(Value::Array(vec![]));
+    let empty = vec![];
+    let core: Vec<&Value> = segs.as_array().unwrap_or(&empty).iter().filter(|s| s["kind"] == "core").collect();
+    let audiences: Vec<Value> = core
+        .iter()
+        .map(|s| {
+            let t = &s["targeting"];
+            json!({
+                "name": s["label"],
+                "predicted_resonance": s["p_yes"],
+                "estimated_reach_people": s["weighted_size"],
+                "filters": {
+                    "age_range": t.get("age_band").cloned().unwrap_or(Value::Null),
+                    "education": t.get("education").cloned().unwrap_or(Value::Null),
+                    "income_quintile": t.get("income_quintile").cloned().unwrap_or(Value::Null),
+                    "home_tenure": t.get("tenure").cloned().unwrap_or(Value::Null),
+                    "geo": t.get("geo").cloned().unwrap_or(Value::Null),
+                },
+                "media_brief": t.get("brief").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect();
+    Json(json!({
+        "poll_id": pid,
+        "message": bundle.get("message").cloned().unwrap_or_else(|| bundle.pointer("/winner/text").cloned().unwrap_or(Value::Null)),
+        "note": "Synthetic-panel estimate from census-weighted archetypes (Claude/GPT analysis over PUMS microdata) — validate with a real holdout before spend.",
+        "audiences": audiences,
+    }))
+    .into_response()
+}
+
+fn variant_label(i: usize) -> String {
+    char::from(b'A' + (i as u8).min(25)).to_string()
+}
+
+/// Build a Consumer-framing Poll from a test-message / ab-test request body.
+fn consumer_poll(req: &Value, message: &str) -> Poll {
+    Poll {
+        question: message.to_string(),
+        description: req
+            .get("context")
+            .or_else(|| req.get("description"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        framing: Framing::Consumer,
+        as_of_date: req
+            .get("as_of_date")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(crate::news::today),
+        model: req.get("model").and_then(|x| x.as_str()).map(|s| s.to_string()),
+        population: None,
+        event: req.get("event").and_then(|e| e.as_str()).map(|t| Event {
+            text: t.to_string(),
+            as_of_date: String::new(),
+        }),
+        options: Vec::new(),
+    }
+}
+
 async fn predict_market(State(st): State<AppState>, Path(bid): Path<String>, Json(req): Json<Value>) -> impl IntoResponse {
     let (ctx, _bs) = match find_branch(&st, &bid) {
         Some(x) => x,
@@ -606,6 +826,7 @@ fn poll_from_json(req: &Value) -> Result<Poll, String> {
     let framing = match req.get("framing").and_then(|x| x.as_str()) {
         Some("belief") => Framing::Belief,
         Some("options") => Framing::Options,
+        Some("consumer") => Framing::Consumer,
         _ => Framing::Vote,
     };
     let event = req.get("event").and_then(|e| e.as_str()).map(|t| Event { text: t.to_string(), as_of_date: as_of_date.clone() });
@@ -837,6 +1058,7 @@ pub fn build_state(tiles_path: &str, cache_path: Option<&str>, state_db: &str) -
         store,
         sims: Arc::new(Mutex::new(HashMap::new())),
         model_ok: Arc::new(Mutex::new(None)),
+        polls: Arc::new(Mutex::new(HashMap::new())),
     })
 }
 

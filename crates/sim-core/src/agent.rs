@@ -10,7 +10,7 @@ use crate::pums::PumsRecord;
 use crate::religion::Religion;
 
 /// Compact, mutable opinion state. Axes are in [-1, 1]; saliences in [0, 1].
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct ValueVector {
     pub economic: f64, // -1 economic-left … +1 economic-right
     pub social: f64,   // -1 socially-progressive … +1 socially-conservative
@@ -23,6 +23,16 @@ pub struct ValueVector {
     pub s_cost: f64,
     pub s_environment: f64,
     pub s_immigration: f64,
+    // consumer axes (AudienceTwin marketing layer), in [-1, 1]
+    /// -1 price-insensitive splurger … +1 deal-hunting, budget-constrained
+    #[serde(default)]
+    pub price_sensitivity: f64,
+    /// -1 sticks with the familiar … +1 early adopter, seeks the new
+    #[serde(default)]
+    pub novelty: f64,
+    /// -1 brand-agnostic, switches freely … +1 loyal to known brands
+    #[serde(default)]
+    pub brand_loyalty: f64,
 }
 
 impl ValueVector {
@@ -32,6 +42,9 @@ impl ValueVector {
             &mut self.social,
             &mut self.trust,
             &mut self.change,
+            &mut self.price_sensitivity,
+            &mut self.novelty,
+            &mut self.brand_loyalty,
         ] {
             *v = v.clamp(-1.0, 1.0);
         }

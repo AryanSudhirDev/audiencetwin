@@ -8,7 +8,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct ParsedQuestion {
     pub supported: bool,
-    /// "vote" | "belief" | "options"
+    /// "vote" | "belief" | "options" | "consumer"
     pub framing: String,
     pub question: String,
     pub description: String,
@@ -34,9 +34,9 @@ impl ParsedQuestion {
 
 fn default_examples(city: &str) -> Vec<String> {
     vec![
-        format!("Will {city} voters pass a measure to fund more public transit?"),
+        format!("Test this ad on {city}: \"Dinner in 15 minutes, no dishes. First box free.\""),
         format!("Which of these does a typical {city} resident prefer: cooking at home, eating out, or ordering delivery?"),
-        "Will a Democrat win the next mayoral race?".to_string(),
+        format!("Will {city} voters pass a measure to fund more public transit?"),
     ]
 }
 
@@ -47,20 +47,24 @@ pub async fn parse_question(
     model: Model,
 ) -> ParsedQuestion {
     let sys = format!(
-        "You are a question router for a synthetic-population opinion simulator for {city}. \
-The simulator polls a demographically-accurate panel of {city} residents and supports three framings:\n\
+        "You are a question router for a synthetic-population opinion + market-research simulator for {city}. \
+The simulator polls a demographically-accurate panel of {city} residents and supports four framings:\n\
   - vote: a yes/no ballot measure or a two-side choice (YES = in favor / the first-named side).\n\
   - belief: a yes/no probability about an external event or outcome the residents would forecast.\n\
   - options: a choice among 2 or more named options. Use this for multi-candidate races AND for any \
-non-political lifestyle/preference question (favorite cuisine, commute mode, weekend activity, where to live, etc.).\n\n\
-Given the user's raw question, decide if a population panel can answer it. If yes, return a NEUTRAL, \
+non-political lifestyle/preference question (favorite cuisine, commute mode, weekend activity, where to live, etc.).\n\
+  - consumer: the input is a MARKETING ASSET to test — ad copy, a tagline, a slogan, a product pitch, \
+a launch announcement, a pricing change. Use this whenever the user pastes promotional text or asks how \
+residents/customers would respond to a message, ad, or product. For consumer, `question` is the marketing \
+message itself (verbatim or lightly cleaned) and `description` is one neutral sentence of product context.\n\n\
+Given the user's raw input, decide if a population panel can answer it. If yes, return a NEUTRAL, \
 unbiased restatement, a short neutral one-sentence description, and — for the options framing — the list \
 of options (invent a sensible 2-5 option set if the user implied a choice but didn't enumerate it). \
 If it cannot be answered by a panel (asks for a single objective fact, targets one named private individual, \
 is incoherent, or needs information residents wouldn't have), mark it unsupported and give 2-3 example \
 phrasings that WOULD work for {city}.\n\n\
 Return STRICT JSON only, no prose:\n\
-{{\"supported\":true,\"framing\":\"vote|belief|options\",\"question\":\"...\",\"description\":\"...\",\"options\":[\"...\"]}}\n\
+{{\"supported\":true,\"framing\":\"vote|belief|options|consumer\",\"question\":\"...\",\"description\":\"...\",\"options\":[\"...\"]}}\n\
 or {{\"supported\":false,\"reason\":\"...\",\"examples\":[\"...\",\"...\"]}}"
     );
     let user = format!("City: {city}\nUser question: {raw}");
@@ -102,7 +106,7 @@ fn from_json(text: &str, city: &str) -> ParsedQuestion {
         .get("framing")
         .and_then(|x| x.as_str())
         .map(|s| s.to_lowercase())
-        .filter(|s| s == "vote" || s == "belief" || s == "options")
+        .filter(|s| s == "vote" || s == "belief" || s == "options" || s == "consumer")
         .unwrap_or_else(|| "vote".to_string());
     let options: Vec<String> = v
         .get("options")

@@ -322,6 +322,40 @@ pub fn make_value_vector(
         s_cost += 0.1;
     }
 
+    // consumer axes (marketing layer): transparent demographic deltas, same style as
+    // the political axes above. Price sensitivity falls with income and homeownership;
+    // novelty-seeking falls with age and rises with education; brand loyalty rises
+    // with age and institutional trust.
+    let mut price_sensitivity = 0.15 - (income_q as f64 - 2.0) * 0.22;
+    if !homeowner {
+        price_sensitivity += 0.12;
+    }
+    if age < 30.0 {
+        price_sensitivity += 0.08;
+    }
+    let mut novelty = (40.0 - age) / 60.0 * 0.7;
+    if college {
+        novelty += 0.12;
+    }
+    let mut brand_loyalty = (age - 40.0) / 60.0 * 0.6 + trust * 0.25;
+    if income_q >= 3 {
+        brand_loyalty += 0.08;
+    }
+
+    // Consumer jitter comes from a hash of the record, NOT from `rng`: consuming extra
+    // rng draws here would shift every downstream seeded draw (names, placement) and
+    // change the whole population relative to upstream. Hash jitter is just as
+    // deterministic and leaves the rng stream untouched.
+    // FNV-1a (stable across Rust versions, unlike DefaultHasher).
+    let hj = |salt: u64| -> f64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in rec.serialno.bytes().chain(rec.sporder.to_le_bytes()).chain(salt.to_le_bytes()) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        ((h % 2001) as f64 / 1000.0 - 1.0) * 0.1
+    };
+
     let mut n = || rng.gen_range(-0.1f64..0.1);
     let mut v = ValueVector {
         economic: economic + n(),
@@ -334,6 +368,9 @@ pub fn make_value_vector(
         s_cost: s_cost + n(),
         s_environment: s_environment + n(),
         s_immigration: s_immigration + n(),
+        price_sensitivity: price_sensitivity + hj(1),
+        novelty: novelty + hj(2),
+        brand_loyalty: brand_loyalty + hj(3),
     };
     v.clamp();
     v

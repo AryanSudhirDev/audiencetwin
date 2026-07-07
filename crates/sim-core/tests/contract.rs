@@ -134,6 +134,59 @@ async fn contract_all_endpoints() {
     let r = c.post(format!("{base}/branches/{branch_id}/poll")).json(&serde_json::json!({})).send().await.unwrap();
     assert_eq!(r.status(), 400, "poll without question must 400");
 
+    // ---- POST /branches/{id}/test-message (consumer framing; offline → neutral 0.5s) ----
+    let r = c.post(format!("{base}/branches/{branch_id}/test-message")).json(&serde_json::json!({})).send().await.unwrap();
+    assert_eq!(r.status(), 400, "test-message without message must 400");
+    let r = c
+        .post(format!("{base}/branches/{branch_id}/test-message"))
+        .json(&serde_json::json!({
+            "message": "Dinner in 15 minutes, no dishes. First box free.",
+            "context": "A meal-kit subscription service."
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 200, "test-message status");
+    let v: Value = r.json().await.unwrap();
+    let poll_id = v["poll_id"].as_str().expect("poll_id").to_string();
+    assert_eq!(v["kind"], "test-message");
+    let p = v["result"]["p_yes"].as_f64().expect("resonance p_yes");
+    assert!((0.0..=1.0).contains(&p));
+    assert!(v["result"]["segments"].is_array(), "segments array present");
+    assert!(v["result"]["breakdowns"].get("age").is_some(), "age breakdown present");
+
+    // ---- GET /polls/{id}/segments + /polls/{id}/export ----
+    let r = c.get(format!("{base}/polls/{poll_id}/segments")).send().await.unwrap();
+    assert_eq!(r.status(), 200, "poll segments status");
+    let v: Value = r.json().await.unwrap();
+    assert!(v["segments"].is_array());
+    let r = c.get(format!("{base}/polls/{poll_id}/export")).send().await.unwrap();
+    assert_eq!(r.status(), 200, "poll export status");
+    let v: Value = r.json().await.unwrap();
+    assert!(v["audiences"].is_array(), "export has audiences");
+    assert!(v["note"].as_str().unwrap_or("").contains("Synthetic"), "export labels provenance");
+    let r = c.get(format!("{base}/polls/nope/export")).send().await.unwrap();
+    assert_eq!(r.status(), 404, "unknown poll export 404");
+
+    // ---- POST /branches/{id}/ab-test ----
+    let r = c
+        .post(format!("{base}/branches/{branch_id}/ab-test"))
+        .json(&serde_json::json!({"variants": ["only one"]}))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 400, "ab-test needs 2-5 variants");
+    let r = c
+        .post(format!("{base}/branches/{branch_id}/ab-test"))
+        .json(&serde_json::json!({
+            "variants": ["Fresh dinners, zero cleanup.", "Chef-quality meals for less than takeout."],
+            "context": "A meal-kit subscription service."
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 200, "ab-test status");
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["kind"], "ab-test");
+    assert_eq!(v["variants"].as_array().unwrap().len(), 2);
+    let w = v["winner"]["label"].as_str().unwrap();
+    assert!(w == "A" || w == "B", "winner label {w}");
+    assert!(v["segment_winners"].is_array());
+
     if live {
         // real weighted poll against the deployed model
         let r = c

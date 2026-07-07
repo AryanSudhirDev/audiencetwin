@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn value_distance_symmetric() {
-        let a = ValueVector { economic: -0.5, social: -0.5, trust: 0.0, change: 0.0, s_housing: 0.5, s_crime: 0.5, s_homeless: 0.5, s_cost: 0.5, s_environment: 0.5, s_immigration: 0.5 };
+        let a = ValueVector { economic: -0.5, social: -0.5, trust: 0.0, change: 0.0, s_housing: 0.5, s_crime: 0.5, s_homeless: 0.5, s_cost: 0.5, s_environment: 0.5, s_immigration: 0.5, ..Default::default() };
         let mut b = a;
         b.social = 0.5;
         assert!((value_distance(&a, &b) - 1.0).abs() < 1e-9);
