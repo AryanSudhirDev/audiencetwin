@@ -1,12 +1,12 @@
 // ─────────────────────────────────────────────────────────────────────────
-// Pixel-art city renderer: the golden-future-map whole-city tile image as the
-// base, with 16×16 RPG character sprites walking on top (replacing the dots).
+// "Market pulse" city renderer: the whole-city tile image re-tinted to night
+// via ctx.filter, with residents as procedural GLOW ORBS — living points of
+// light whose color is the art system (hue = identity, green/red = reaction).
 //
-// Camera model: world space == base-image pixels. The camera animates between
-// "fit the whole city" (overview) and "zoomed into a clicked spot" (detail,
-// fidelity enough to see sprites moving on the roads). A Return button restores
-// the overview. Only the visible source sub-rect of the base image is blitted
-// each frame, and off-screen sprites are culled, so it stays fast at any zoom.
+// Perf: orbs are pre-rendered ONCE to small offscreen canvases (per hue and
+// per verdict state) and blitted like sprites; no per-frame shadowBlur, so
+// 10k residents stay smooth. Camera model: world space == base-image pixels;
+// only the visible source sub-rect is blitted; off-screen orbs are culled.
 //
 // The frosted UI chrome lives in the HTML overlay; backdrop-filter can't touch
 // canvas pixels.
@@ -14,22 +14,38 @@
 
 import { COLORS, TIMING, MAP } from "./config.js";
 
-const POP_MS = 340; // per-sprite verdict pop duration
+const POP_MS = 340; // per-orb verdict bloom duration
 
-// sprite sheet 01-generic: 240×128 = 10 chars in 5×2 blocks of 48×64.
-// block c: bx=(c%5)*48, by=floor(c/5)*64. Within a block: 3 cols (frames) × 4
-// rows (facings). row: down0 left1 right2 up3. col: stepA0 idle1 stepB2. cell 16.
-const SHEET = { blockW: 48, blockH: 64, cell: 16, perRow: 5, nChars: 10 };
-const WALK = [1, 0, 1, 2];      // contact-pass-contact-pass
-const WALK_FPS = 8;
-const SPRITE_WORLD = 22;        // sprite footprint in world px (~one 2 m cell ×~)
-// Keep the overview zoomed in enough that residents render as small sprites, not
-// the square overview-LOD (which kicks in below ~9 on-screen px). Bigger cities
-// have much larger tile images, so their fit-to-screen zoom would otherwise fall
-// into squares; this floor makes every city open like SF — small walking sprites.
+const N_HUES = COLORS.orbHues.length;
+const SPRITE_WORLD = 22;        // orb footprint in world px (~one 2 m cell ×~)
+const BOB_HZ = 1.6;             // idle bob frequency (replaces the walk cycle)
+// Keep the overview zoomed in enough that residents render as small orbs, not
+// bare dots (dot LOD kicks in below ~9 on-screen px). Bigger cities have much
+// larger tile images, so their fit-to-screen zoom would otherwise collapse.
 const OVERVIEW_SPRITE_PX = 10;
-// overview-LOD colors (one per character) so the zoomed-out crowd still reads as varied
-const CHAR_COLORS = ["#c64f3f", "#3f72c6", "#46a35a", "#8a5fbf", "#caa23c", "#cf6aa0", "#3fb5b0", "#b5713f", "#5a6470", "#d0823f"];
+
+// Pre-rendered orb stamps: STAMP_PX canvas per hue (neutral) + yes/no states.
+// A radial gradient fakes the bloom — bright core, saturated mid, soft halo.
+const STAMP_PX = 48;
+function renderOrb(hue, sat = 90, core = "#ffffff") {
+  const c = document.createElement("canvas");
+  c.width = c.height = STAMP_PX;
+  const g = c.getContext("2d");
+  const r = STAMP_PX / 2;
+  const grad = g.createRadialGradient(r, r, 0, r, r, r);
+  grad.addColorStop(0.0, core);
+  grad.addColorStop(0.22, `hsla(${hue}, ${sat}%, 72%, 0.95)`);
+  grad.addColorStop(0.45, `hsla(${hue}, ${sat}%, 55%, 0.55)`);
+  grad.addColorStop(1.0, `hsla(${hue}, ${sat}%, 50%, 0)`);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, STAMP_PX, STAMP_PX);
+  return c;
+}
+const ORBS = COLORS.orbHues.map((h) => renderOrb(h));
+const ORB_YES = renderOrb(152, 100);   // neon mint bloom
+const ORB_NO = renderOrb(348, 100);    // neon coral bloom
+// solid dot colors for the sub-9px LOD (one per hue, brighter than the map)
+const DOT_COLORS = COLORS.orbHues.map((h) => `hsl(${h}, 85%, 68%)`);
 
 // Pokémon-style thought bubbles (shown when zoomed in)
 const BUBBLE = { maxAtOnce: 7, sep: 165, cycleMs: 2600, font: '600 11px "neue-haas-grotesk-display", -apple-system, sans-serif', maxW: 156 };
@@ -131,9 +147,6 @@ export class SFMap {
       this.baseReady = true; this._fitOverview(true); this._buildLandMask();
     };
     this.base.src = MAP.base;
-    this.sprite = new Image(); this.spriteReady = false;
-    this.sprite.onload = () => { this.spriteReady = true; };
-    this.sprite.src = MAP.sprites;
 
     this.cam = { x: 1072, y: 960, zoom: 0.4 };
     this.camTarget = { ...this.cam };
@@ -242,7 +255,7 @@ export class SFMap {
         return {
           wx: w.x, wy: w.y,
           hx: w.x, hy: w.y,                 // verdict-field home (world px)
-          char: i % SHEET.nChars,
+          char: i % N_HUES,
           dir: 0, frame: 1, frameClock: Math.random() * 1000,
           ang, speed: 5 + Math.random() * 9, // world px/sec
           turnClock: Math.random() * 2.5,
@@ -474,16 +487,24 @@ export class SFMap {
     return best;
   }
 
-  // draw a character's idle portrait into a small canvas (for the inspector card)
-  drawCharTo(canvas, char) {
-    if (!this.spriteReady || !canvas) return;
+  // draw a resident's orb portrait into a small canvas (for the inspector card).
+  // `initial` (optional) letters the orb with the resident's first initial.
+  drawCharTo(canvas, char, initial) {
+    if (!canvas) return;
     const ctx = canvas.getContext("2d");
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const bx = (char % SHEET.perRow) * SHEET.blockW;
-    const by = Math.floor(char / SHEET.perRow) * SHEET.blockH;
-    const sx = bx + 1 * SHEET.cell, sy = by + 0 * SHEET.cell;   // frame 1 (idle), dir 0 (down)
-    ctx.drawImage(this.sprite, sx, sy, SHEET.cell, SHEET.cell, 0, 0, canvas.width, canvas.height);
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = COLORS.water;
+    ctx.fillRect(0, 0, w, h);
+    const orb = ORBS[(char | 0) % N_HUES];
+    ctx.drawImage(orb, w * 0.08, h * 0.08, w * 0.84, h * 0.84);
+    if (initial) {
+      ctx.font = `700 ${Math.round(h * 0.42)}px "Space Grotesk", system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(7, 13, 24, 0.85)";
+      ctx.fillText(String(initial).toUpperCase(), w / 2, h / 2 + 1);
+    }
   }
 
   resize() {
@@ -552,7 +573,10 @@ export class SFMap {
       if (r > l && b > t) {
         const d = this.worldToScreen(l, t);
         ctx.imageSmoothingEnabled = false;
+        // night tint: the day-lit pixel render becomes the dark city under the orbs
+        ctx.filter = MAP.nightFilter || "none";
         ctx.drawImage(this.base, l, t, r - l, b - t, d.x, d.y, (r - l) * z, (b - t) * z);
+        ctx.filter = "none";
       }
     }
 
@@ -584,11 +608,16 @@ export class SFMap {
   _drawSprites(now, dt) {
     const ctx = this.ctx;
     const z = this.cam.zoom;
-    const drawPx = Math.max(3, SPRITE_WORLD * z);          // on-screen sprite height
+    const drawPx = Math.max(3, SPRITE_WORLD * z);          // on-screen orb size
     const showVerdict = this.mode === "reveal" || this.mode === "results" || this.mode === "clearing";
     const breathing = this.mode === "waiting";
     const margin = drawPx * 2;
-    const spriteOk = this.spriteReady;
+    // Additive light ("lighter") makes overlapping residents bloom — gorgeous when
+    // zoomed in, but at overview density 10k overlapping halos saturate to white.
+    // So: dots below 9px, plain soft orbs to 14px, additive bloom in real detail.
+    const detail = drawPx >= 9;
+    const additive = drawPx >= 14;
+    if (additive) ctx.globalCompositeOperation = "lighter";
 
     for (const a of this.agents) {
       // wander: occasionally pick a new heading; integrate but never step into water
@@ -598,57 +627,42 @@ export class SFMap {
       const nx = a.wx + vx * dt, ny = a.wy + vy * dt;
       if (this._isLand(nx, ny)) { a.wx = nx; a.wy = ny; }
       else { a.ang += Math.PI * 0.65 + (Math.random() - 0.5) * 0.8; a.turnClock = 0.25; } // turn off the shoreline
-      // facing from velocity (down0 left1 right2 up3)
-      a.dir = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? 1 : 2) : (vy < 0 ? 3 : 0);
-      // walk frame cycle
       a.frameClock += dt * 1000;
-      const fi = Math.floor(a.frameClock / (1000 / WALK_FPS)) % WALK.length;
-      a.frame = WALK[fi];
 
       const s = this.worldToScreen(a.wx, a.wy);
       if (s.x < -margin || s.x > this.cssW + margin || s.y < -margin || s.y > this.cssH + margin) continue;
 
-      // verdict pop scale
+      // verdict bloom scale
       let vScale = 0;
       if (showVerdict && a.verdict) {
         const local = now - a.activateAt;
         if (local >= 0) vScale = easeOutBack(clamp01(local / POP_MS)) * this.clearFade;
       }
+      const verdictOn = vScale > 0.01;
+      const stamp = verdictOn ? (a.verdict === "yes" ? ORB_YES : ORB_NO) : ORBS[a.char % N_HUES];
 
-      const w = drawPx, h = drawPx;
-      const footX = s.x, footY = s.y;     // feet anchored to the cell
+      // idle bob + per-resident phase so the crowd shimmers instead of marching
+      const bob = Math.sin((a.frameClock / 1000) * BOB_HZ * Math.PI * 2 + a.wx * 0.13);
+      const footX = s.x, footY = s.y + bob * drawPx * 0.06;
 
-      if (drawPx < 9 || !spriteOk) {
-        // overview LOD: a cheap colored square per agent (keeps 10k sprites at 60fps;
-        // blitting 10k sprite cells every frame would be far heavier)
+      if (!detail) {
+        // dot LOD: a bright pixel per resident (keeps 10k at 60fps)
         const sz = Math.max(2, Math.round(drawPx * 0.6));
-        ctx.globalAlpha = breathing ? 0.5 + 0.4 * Math.sin(now / 240 + a.wx) : 0.92;
-        ctx.fillStyle = CHAR_COLORS[a.char % CHAR_COLORS.length];
+        ctx.globalAlpha = breathing ? 0.5 + 0.4 * Math.sin(now / 240 + a.wx) : 0.95;
+        ctx.fillStyle = verdictOn ? (a.verdict === "yes" ? COLORS.yes : COLORS.no) : DOT_COLORS[a.char % N_HUES];
         ctx.fillRect(Math.round(footX - sz / 2), Math.round(footY - sz), sz, sz);
         ctx.globalAlpha = 1;
       } else {
-        // detail: the actual 16×16 character (depth via feet anchor)
-        const bx = (a.char % SHEET.perRow) * SHEET.blockW;
-        const by = Math.floor(a.char / SHEET.perRow) * SHEET.blockH;
-        const sx = bx + a.frame * SHEET.cell;
-        const sy = by + a.dir * SHEET.cell;
-        ctx.imageSmoothingEnabled = false;
-        ctx.globalAlpha = breathing ? 0.55 + 0.35 * Math.sin(now / 240 + a.wx) : 1;
-        ctx.drawImage(this.sprite, sx, sy, SHEET.cell, SHEET.cell, footX - w / 2, footY - h, w, h);
+        // detail: pre-rendered glow orb (bloom pop on verdict activation).
+        // 0.85× keeps the halo from doubling the visual footprint in dense blocks.
+        const w = drawPx * 0.85 * (1 + (verdictOn ? 0.55 * vScale : 0.08 * bob));
+        const base = additive ? 0.68 : 0.72;   // soft alphas: crowds glow, not burn
+        ctx.globalAlpha = breathing ? 0.55 + 0.35 * Math.sin(now / 240 + a.wx) : (verdictOn ? Math.max(0.55, vScale) : base);
+        ctx.drawImage(stamp, footX - w / 2, footY - w, w, w);
         ctx.globalAlpha = 1;
       }
-
-      // verdict marker: a colored dot floating just above the sprite's head
-      if (vScale > 0.01) {
-        const col = a.verdict === "yes" ? COLORS.yes : COLORS.no;
-        const rr = Math.max(2.2, w * 0.22) * clamp01(vScale);
-        const mx = footX, my = footY - h - rr * 0.6;
-        ctx.beginPath(); ctx.fillStyle = withAlpha(col, 0.92 * clamp01(vScale));
-        ctx.arc(mx, my, rr, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.strokeStyle = withAlpha("#ffffff", 0.85 * clamp01(vScale)); ctx.lineWidth = Math.max(1, rr * 0.25);
-        ctx.arc(mx, my, rr, 0, Math.PI * 2); ctx.stroke();
-      }
     }
+    if (additive) ctx.globalCompositeOperation = "source-over";
   }
 
   // Pick a rotating, spread-apart set of on-screen sprites to show thought bubbles
@@ -724,8 +738,8 @@ export class SFMap {
     // box
     ctx.beginPath();
     roundRect(ctx, bx, by, bw, bh, radius);
-    ctx.fillStyle = "#ffffff"; ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = "#141414"; ctx.stroke();
+    ctx.fillStyle = COLORS.bubbleFill; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = COLORS.bubbleEdge; ctx.stroke();
     // tail (anchored toward the sprite, clamped within the box width)
     const tcx = Math.max(bx + 10, Math.min(bx + bw - 10, Math.round(cx)));
     ctx.beginPath();
@@ -733,12 +747,12 @@ export class SFMap {
     ctx.lineTo(tcx + 6, by + bh - 1);
     ctx.lineTo(tcx, by + bh + tail);
     ctx.closePath();
-    ctx.fillStyle = "#ffffff"; ctx.fill();
+    ctx.fillStyle = COLORS.bubbleFill; ctx.fill();
     ctx.beginPath();            // re-stroke only the two slanted edges so the box base stays open
     ctx.moveTo(tcx - 6, by + bh - 1); ctx.lineTo(tcx, by + bh + tail); ctx.lineTo(tcx + 6, by + bh - 1);
-    ctx.lineWidth = 2; ctx.strokeStyle = "#141414"; ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = COLORS.bubbleEdge; ctx.stroke();
     // text
-    ctx.fillStyle = "#141414"; ctx.textBaseline = "top";
+    ctx.fillStyle = COLORS.bubbleText; ctx.textBaseline = "top";
     for (let k = 0; k < lines.length; k++) {
       const tw = ctx.measureText(lines[k]).width;
       ctx.fillText(lines[k], Math.round(bx + (bw - tw) / 2), by + pad + k * lh);
@@ -757,7 +771,3 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function withAlpha(hex, a) {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}

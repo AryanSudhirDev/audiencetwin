@@ -829,7 +829,7 @@ function showCharCard(s) {
     </div>`;
   show(els.charCard);
   $("char-close").addEventListener("click", closeCharCard);
-  map.drawCharTo($("char-portrait"), s.char);
+  map.drawCharTo($("char-portrait"), s.char, s.name?.[0]);
 }
 map.onSpriteTap = showCharCard;
 map.onEmptyTap = () => { if (charOpen()) { closeCharCard(); return true; } return false; };

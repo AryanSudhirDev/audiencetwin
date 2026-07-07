@@ -1,35 +1,35 @@
 /* ─────────────────────────────────────────────────────────────────────────
-   sim francisco · pixel-map frontend
-   Neutral (no purple) glassmorphic + neumorphic chrome floating over the
-   pixel-art city. Body type: Neue Haas Grotesk Display Pro 55 Roman (Typekit).
+   audience twin · "neon market pulse"
+   Dark glass chrome floating over a night city; residents are glow orbs.
+   Body type: Neue Haas Grotesk Display Pro 55 Roman (Typekit).
    ───────────────────────────────────────────────────────────────────────── */
 :root {
-  --ink:      #141414;   /* near-black: title + primary text */
-  --ink-soft: #6E7280;   /* secondary text */
-  --neutral:  #141414;   /* was violet accent — now neutral black */
-  --yes:      #2E9B4E;
-  --no:       #C0352F;
-  --water:    #C9DCE8;
+  --ink:      #EAF2FF;   /* light: title + primary text on dark glass */
+  --ink-soft: #8FA0BC;   /* secondary text */
+  --neutral:  #5DE1FF;   /* electric cyan accent */
+  --yes:      #3DFFA2;
+  --no:       #FF5C7A;
+  --water:    #070D18;
 
-  /* glassmorphic + neumorphic surface */
-  --glass:        rgba(255, 255, 255, 0.60);
-  --glass-strong: rgba(255, 255, 255, 0.78);
-  --glass-edge:   rgba(20, 20, 20, 0.08);
-  --glass-hi:     rgba(255, 255, 255, 0.85);
+  /* dark glassmorphic surface */
+  --glass:        rgba(12, 20, 36, 0.62);
+  --glass-strong: rgba(12, 20, 36, 0.82);
+  --glass-edge:   rgba(93, 225, 255, 0.22);
+  --glass-hi:     rgba(140, 200, 255, 0.14);
   --blur:    blur(18px) saturate(1.4);
   --blur-lg: blur(24px) saturate(1.5);
-  /* soft extruded (neumorphic) shadow: dark below-right, light above-left */
-  --neu:    0 10px 28px rgba(20, 20, 20, 0.14), 0 2px 6px rgba(20, 20, 20, 0.08),
-            inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 rgba(20, 20, 20, 0.05);
-  --neu-lg: 0 18px 48px rgba(20, 20, 20, 0.20), 0 3px 10px rgba(20, 20, 20, 0.10),
-            inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 rgba(20, 20, 20, 0.05);
+  /* night shadows: deep drop + a faint cyan inner edge */
+  --neu:    0 10px 28px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35),
+            inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  --neu-lg: 0 18px 48px rgba(0, 0, 0, 0.65), 0 3px 10px rgba(0, 0, 0, 0.40),
+            inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
 
   --t-fast: .10s; --t: .14s; --t-mid: .18s;
   --ease:   cubic-bezier(.2, .8, .2, 1);
   --ease-pop: cubic-bezier(.2, .85, .25, 1.05);
 
   --font:       "neue-haas-grotesk-display", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-  --font-title: "Pixelify Sans", ui-monospace, monospace;
+  --font-title: "Space Grotesk", ui-monospace, monospace;
 }
 
 * { box-sizing: border-box; }
@@ -47,7 +47,7 @@ body {
 .ask:focus-visible,
 .btn:focus-visible,
 .return:focus-visible {
-  outline: 2px solid rgba(20, 20, 20, 0.55);
+  outline: 2px solid rgba(93, 225, 255, 0.65);
   outline-offset: 2px;
 }
 
@@ -112,7 +112,7 @@ body {
   border: 1px solid transparent; background: transparent;
   transition: background var(--t) var(--ease), color var(--t) var(--ease), transform var(--t-fast) var(--ease);
 }
-.title-option:hover { color: var(--ink); background: rgba(255, 255, 255, .5); transform: translateX(1px); }
+.title-option:hover { color: var(--ink); background: rgba(93, 225, 255, 0.10); transform: translateX(1px); }
 .title-option[aria-selected="true"] {
   color: var(--ink); background: var(--glass-strong);
   box-shadow: inset 0 1px 0 var(--glass-hi);
@@ -182,9 +182,9 @@ body {
 }
 .boot-track {
   height: 6px; border-radius: 999px; overflow: hidden;
-  background: rgba(255, 255, 255, 0.55);
+  background: rgba(93, 225, 255, 0.08);
   border: 1px solid var(--glass-edge);
-  box-shadow: inset 0 1px 0 var(--glass-hi), 0 2px 6px rgba(20, 20, 20, 0.1);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 .boot-fill {
   height: 100%; width: 5%; border-radius: 999px;
@@ -222,7 +222,7 @@ body {
 .summary-text { font-size: 14.5px; font-weight: 500; line-height: 1.35; color: var(--ink); }
 
 .progress { margin-top: 12px; }
-.progress-track { height: 6px; border-radius: 999px; background: rgba(20, 20, 20, 0.10); overflow: hidden; }
+.progress-track { height: 6px; border-radius: 999px; background: rgba(234, 242, 255, 0.12); overflow: hidden; }
 .progress-fill {
   height: 100%; width: 0%; border-radius: 999px;
   background: linear-gradient(90deg, #3a3a3a, var(--ink));
@@ -287,7 +287,7 @@ body {
 .ask[data-state="busy"] .ask-input, .ask[data-state="busy"] .ask-enter { display: none; }
 @keyframes askPulse {
   0%, 100% { box-shadow: var(--neu-lg); }
-  50%      { box-shadow: 0 0 0 5px rgba(20, 20, 20, 0.08), var(--neu-lg); }
+  50%      { box-shadow: 0 0 0 5px rgba(93, 225, 255, 0.15), var(--neu-lg); }
 }
 
 /* result card (expands above the composer) */
@@ -308,7 +308,7 @@ body {
 .res-pct { font-size: 52px; font-weight: 700; line-height: 1; color: var(--ink); letter-spacing: -.02em; }
 .res-pct-sym { font-size: 26px; font-weight: 600; color: var(--ink-soft); }
 .res-verb { font-size: 15px; font-weight: 600; color: var(--ink-soft); text-transform: uppercase; letter-spacing: .06em; }
-.res-bar { display: flex; height: 11px; border-radius: 999px; overflow: hidden; background: rgba(20, 20, 20, 0.08); }
+.res-bar { display: flex; height: 11px; border-radius: 999px; overflow: hidden; background: rgba(234, 242, 255, 0.10); }
 .res-bar-yes { background: var(--yes); transition: width .5s var(--ease); }
 .res-bar-no  { background: var(--no);  transition: width .5s var(--ease); }
 .res-legend { display: flex; gap: 18px; margin-top: 9px; font-size: 12.5px; color: var(--ink); }
@@ -327,8 +327,8 @@ body {
 .res-opt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .res-opt-label { font-size: 13.5px; font-weight: 600; color: var(--ink); opacity: .88; line-height: 1.25; }
 .res-opt-pct { font-size: 13.5px; font-weight: 700; color: var(--ink-soft); flex: none; }
-.res-opt-track { margin-top: 5px; height: 11px; border-radius: 999px; overflow: hidden; background: rgba(20, 20, 20, 0.08); }
-.res-opt-fill { height: 100%; border-radius: 999px; width: 0%; background: rgba(20, 20, 20, 0.30); transition: width .5s var(--ease); }
+.res-opt-track { margin-top: 5px; height: 11px; border-radius: 999px; overflow: hidden; background: rgba(234, 242, 255, 0.10); }
+.res-opt-fill { height: 100%; border-radius: 999px; width: 0%; background: rgba(93, 225, 255, 0.45); transition: width .5s var(--ease); }
 .res-opt.win .res-opt-label { opacity: 1; }
 .res-opt.win .res-opt-pct { color: var(--ink); }
 .res-opt.win .res-opt-fill { background: linear-gradient(90deg, #3a3a3a, var(--ink)); }
@@ -341,7 +341,7 @@ body {
   text-align: left; width: 100%;
   font-family: var(--font); font-size: 13px; font-weight: 500; line-height: 1.4; color: var(--ink);
   padding: 10px 13px; border-radius: 12px; cursor: pointer;
-  border: 1px solid var(--glass-edge); background: rgba(255, 255, 255, .5);
+  border: 1px solid var(--glass-edge); background: rgba(93, 225, 255, 0.10);
   box-shadow: inset 0 1px 0 var(--glass-hi);
   transition: transform var(--t-fast) var(--ease), background var(--t) var(--ease);
 }
@@ -352,13 +352,13 @@ body {
 .btn {
   font-family: var(--font); font-size: 13.5px; font-weight: 600;
   padding: 9px 16px; border-radius: 11px; cursor: pointer;
-  border: 1px solid var(--glass-edge); background: rgba(255, 255, 255, .5); color: var(--ink);
+  border: 1px solid var(--glass-edge); background: rgba(93, 225, 255, 0.10); color: var(--ink);
   box-shadow: inset 0 1px 0 var(--glass-hi);
   transition: transform var(--t-fast) var(--ease), background var(--t) var(--ease), filter var(--t) var(--ease);
 }
 .btn:hover { transform: translateY(-1px); }
 .btn:active { transform: translateY(0); }
-.btn-primary { background: var(--ink); color: #fff; border-color: transparent; }
+.btn-primary { background: var(--neutral); color: #071019; border-color: transparent; }
 .btn-primary:hover { filter: brightness(1.25); }
 
 /* ── toast (above the dock) ────────────────────────────────────────────── */
@@ -390,7 +390,7 @@ body {
 /* ── about card (opened by the ? button) ───────────────────────────────── */
 .about-scrim {
   position: fixed; inset: 0; z-index: 10;
-  background: rgba(20, 20, 20, 0.28);
+  background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
   animation: fadeIn var(--t-mid) var(--ease);
 }
@@ -409,7 +409,7 @@ body {
 .about-close {
   position: absolute; top: 14px; right: 16px;
   width: 32px; height: 32px; border-radius: 50%;
-  border: 1px solid var(--glass-edge); background: rgba(255, 255, 255, .5);
+  border: 1px solid var(--glass-edge); background: rgba(93, 225, 255, 0.10);
   font-size: 20px; line-height: 1; color: var(--ink-soft); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
   transition: transform var(--t-fast) var(--ease), color var(--t) var(--ease);
@@ -421,7 +421,7 @@ body {
 .about p { font-size: 14px; line-height: 1.55; margin: 0 0 10px; color: var(--ink); opacity: .9; }
 .about b { font-weight: 700; }
 .about-name { font-family: var(--font-title); font-weight: 600; }
-.about-ex { border-left: 2px solid rgba(20, 20, 20, 0.14); padding: 3px 0 4px 13px; margin: 12px 0; }
+.about-ex { border-left: 2px solid rgba(93, 225, 255, 0.35); padding: 3px 0 4px 13px; margin: 12px 0; }
 .about-ex-title { font-size: 13.5px; margin-bottom: 5px; color: var(--ink); }
 .about-ex-q { font-size: 13px; line-height: 1.5; color: var(--ink); opacity: .82; margin-bottom: 8px; }
 .about-ex-nums { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; font-weight: 700; }
@@ -496,19 +496,19 @@ body {
 }
 .char-close {
   position: absolute; top: 10px; right: 12px; width: 26px; height: 26px; border-radius: 50%;
-  border: 1px solid var(--glass-edge); background: rgba(255, 255, 255, .5); color: var(--ink-soft);
+  border: 1px solid var(--glass-edge); background: rgba(93, 225, 255, 0.10); color: var(--ink-soft);
   cursor: pointer; font-size: 16px; line-height: 1; display: flex; align-items: center; justify-content: center;
   transition: transform var(--t-fast) var(--ease), color var(--t) var(--ease);
 }
 .char-close:hover { transform: scale(1.08); color: var(--ink); }
 .char-head { display: flex; align-items: center; gap: 11px; padding-right: 26px; }
-.char-portrait { width: 46px; height: 46px; image-rendering: pixelated; background: rgba(20, 20, 20, .06); border: 1px solid var(--glass-edge); border-radius: 9px; flex: none; }
+.char-portrait { width: 46px; height: 46px; image-rendering: pixelated; background: rgba(93, 225, 255, 0.06); border: 1px solid var(--glass-edge); border-radius: 9px; flex: none; }
 .char-id { min-width: 0; }
 .char-name { font-size: 16px; font-weight: 700; line-height: 1.15; }
 .char-sub { font-size: 12px; color: var(--ink-soft); margin-top: 2px; }
 .char-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.char-tag { font-size: 11px; font-weight: 600; color: var(--ink); background: rgba(20, 20, 20, .08); border-radius: 999px; padding: 3px 9px; }
-.char-tag.issue { background: rgba(20, 20, 20, .04); color: var(--ink-soft); }
+.char-tag { font-size: 11px; font-weight: 600; color: var(--ink); background: rgba(234, 242, 255, 0.12); border-radius: 999px; padding: 3px 9px; }
+.char-tag.issue { background: rgba(234, 242, 255, 0.07); color: var(--ink-soft); }
 .char-think { margin-top: 12px; border-top: 1px solid var(--glass-edge); padding-top: 11px; }
 .char-label { font-size: 10px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 5px; }
 .char-label.yes { color: var(--yes); }
@@ -527,8 +527,8 @@ body {
 .seg-chip {
   font-size: 11.5px; font-weight: 600; line-height: 1.35;
   padding: 4px 9px; border-radius: 999px; white-space: nowrap;
-  border: 1px solid rgba(20, 20, 20, 0.14); color: var(--ink);
-  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(93, 225, 255, 0.25); color: var(--ink);
+  background: rgba(93, 225, 255, 0.08);
 }
 .seg-chip.core { border-color: rgba(46, 155, 78, 0.45); background: rgba(46, 155, 78, 0.12); }
 .seg-chip.avoid { border-color: rgba(192, 53, 47, 0.4); background: rgba(192, 53, 47, 0.1); }

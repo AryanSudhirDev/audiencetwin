@@ -34,23 +34,28 @@ export const TIMING = {
   fadeBackMs: 420,
 };
 
-// Pixel-art map base (whole-city render from the golden-future-map track) + the
-// 16×16 RPG character sprite sheet (01-generic: 10 characters).
+// Pixel-art map base (whole-city render from the golden-future-map track).
+// Residents are procedural glow orbs — no sprite sheet, no licensed art.
 export const MAP = {
   base: "assets/sf_tiles.png",        // 2144×1920 whole-city LOD-4 tile render
-  sprites: "assets/sprites.png",      // 240×128, 10 chars in 5×2 blocks of 48×64
   // WGS-84 bbox the base image spans (from tiles.db manifest).
   bbox: { west: -122.5247, east: -122.3366, south: 37.6983, north: 37.8312 },
   detailZoomMul: 6.5,                 // click-to-zoom factor over the fit-to-screen zoom
+  // "market pulse" night look: the day-lit tile render is re-tinted at draw time.
+  nightFilter: "brightness(0.42) saturate(0.55) hue-rotate(15deg) contrast(1.08)",
 };
 
-// Neutral palette (purple removed). Map colors now come from the pixel image;
-// these drive UI chrome + the yes/no verdict markers.
+// Neon market-pulse palette: dark city, residents as living light.
 export const COLORS = {
-  water:   "#215C81",   // exact ocean color in sf_tiles.png → letterbox blends seamlessly
-  ink:     "#141414",   // primary text / title — near-black
-  inkSoft: "#6E7280",   // secondary text / neutral sprites
-  accent:  "#141414",   // was violet — now neutral black
-  yes:     "#2E9B4E",   // strong yes — green
-  no:      "#C0352F",   // strong no — brick red
+  water:   "#070D18",   // letterbox / deep-night water behind the tinted map
+  ink:     "#EAF2FF",   // primary text on dark glass
+  inkSoft: "#8FA0BC",   // secondary text
+  accent:  "#5DE1FF",   // electric cyan chrome accent
+  yes:     "#3DFFA2",   // resonates — neon mint
+  no:      "#FF5C7A",   // repelled — neon coral
+  bubbleFill:   "rgba(10, 18, 32, 0.88)",
+  bubbleEdge:   "rgba(93, 225, 255, 0.55)",
+  bubbleText:   "#EAF2FF",
+  // 10 neon hues (degrees) for the resident orbs — varied crowd, one art system
+  orbHues: [186, 205, 262, 288, 322, 348, 24, 48, 142, 165],
 };
