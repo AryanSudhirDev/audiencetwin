@@ -83,7 +83,7 @@ const inputOpen = () => els.ask.dataset.state === "input";
 
 function setAsk(s) {
   els.ask.dataset.state = s;
-  els.askLabel.textContent = s === "busy" ? "predicting…" : "ask";
+  els.askLabel.textContent = s === "busy" ? "testing…" : "test";
 }
 
 function cleanupBranch() {
@@ -383,8 +383,16 @@ function cancelPrediction() {
 
 // heuristic framing, used only as a fallback when /parse is unavailable
 function guessFraming(question) {
+  if (splitVariants(question)) return "consumer";     // multi-line taglines → A/B test
   return /\b(will|won't|by \d{4}|going to)\b/i.test(question) ||
     /^(will|is|are|does|do|can|could|would|should)\b/i.test(question) ? "belief" : "vote";
+}
+
+// 2-5 short non-empty lines → treat as A/B variants; otherwise null (one message).
+function splitVariants(raw) {
+  const lines = (raw || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length >= 2 && lines.length <= 5 && lines.every((l) => l.length <= 120)) return lines;
+  return null;
 }
 
 // ── prediction flow ─────────────────────────────────────────────────────
@@ -433,24 +441,42 @@ async function runPrediction(question) {
     const options = parsed?.options && parsed.options.length ? parsed.options : undefined;
     const pollQuestion = parsed?.question || question;
 
-    els.summaryLabel.textContent = "PREDICTING";
+    const variants = framing === "consumer" ? splitVariants(question) : null;
+    els.summaryLabel.textContent = framing === "consumer" ? (variants ? "A/B TESTING" : "TESTING") : "PREDICTING";
     els.progressFill.style.width = "18%";
-    els.progressLabel.textContent = "tallying the electorate… (esc to cancel)";
+    els.progressLabel.textContent = framing === "consumer"
+      ? "showing it to the whole city… (esc to cancel)"
+      : "tallying the electorate… (esc to cancel)";
 
     const branch = await api.createBranch(state.simId, { ticks: PREDICT.branch_ticks, name: "predict", signal });
     if (myReq !== state.reqId) { api.deleteBranch(branch.branch_id); return; }
     state.branchId = branch.branch_id;
 
-    const result = await api.poll(state.branchId, {
-      question: pollQuestion, description, framing, ...(options ? { options } : {}),
-      as_of_date: PREDICT.as_of_date, model: PREDICT.model,
-    }, signal);
+    let result;            // shape used by the reveal (p_yes + sample_rationales)
+    let bundle = null;     // consumer bundle (test-message / ab-test) for the report card
+    if (framing === "consumer" && variants) {
+      bundle = await api.abTest(state.branchId, {
+        variants, context: description, model: PREDICT.model,
+      }, signal);
+      result = bundle.variants[bundle.winner.index].result;
+    } else if (framing === "consumer") {
+      bundle = await api.testMessage(state.branchId, {
+        message: pollQuestion, context: description, model: PREDICT.model,
+      }, signal);
+      result = bundle.result;
+    } else {
+      result = await api.poll(state.branchId, {
+        question: pollQuestion, description, framing, ...(options ? { options } : {}),
+        as_of_date: PREDICT.as_of_date, model: PREDICT.model,
+      }, signal);
+    }
     if (myReq !== state.reqId) return;
 
-    state.lastResult = { ...result, framing, question: pollQuestion };
+    state.lastResult = bundle ? { ...bundle, framing } : { ...result, framing, question: pollQuestion };
 
-    // p_yes drives the on-map green/red reveal for both paths; for options it is the
-    // winning option's share, so the crowd still visualizes the result's strength.
+    // p_yes drives the on-map green/red reveal for every path; for options it is the
+    // winning option's share, for A/B tests the winning variant's resonance — the
+    // crowd always visualizes the headline number's strength.
     const verdicts = assignVerdicts(map.agents, result.p_yes, pollQuestion, map.proj.planarSize);
     map.setRationales(result.sample_rationales);   // real per-agent reasoning → thought bubbles
     els.progress.classList.remove("indeterminate");
@@ -486,6 +512,14 @@ function showResults(result) {
   hide(els.summary);
   clearTimeout(toastTimer); hide(els.toast);
 
+  if (result.kind === "ab-test") {
+    showAbResults(result);
+    return;
+  }
+  if (result.kind === "test-message") {
+    showConsumerResults(result);
+    return;
+  }
   if (result.framing === "options" && Array.isArray(result.p_distribution) && result.p_distribution.length) {
     showOptionResults(result);
     return;
@@ -573,6 +607,121 @@ function showOptionResults(result) {
     ${RESULT_ACTIONS}
   `;
   show(els.resultCard);
+  wireResultActions();
+}
+
+// ── campaign report cards (consumer framing) ─────────────────────────────
+// segment chips: green "core" audiences (with weighted reach) + red "avoid" ones
+function segmentChips(segments) {
+  const segs = (segments || []).slice(0, 8);
+  if (!segs.length) return "";
+  const chip = (s) => {
+    const reach = s.weighted_size >= 1000
+      ? `${Math.round(s.weighted_size / 1000)}k people`
+      : `${Math.round(s.weighted_size)} people`;
+    const pct = Math.round((s.p_yes ?? 0) * 100);
+    return `<span class="seg-chip ${s.kind}" title="${escapeHtml(s.targeting?.brief || "")}">
+      ${escapeHtml(s.targeting?.brief?.split(" in ")[0] || s.label)} · ${pct}% · ~${reach}</span>`;
+  };
+  const core = segs.filter((s) => s.kind === "core");
+  const avoid = segs.filter((s) => s.kind === "avoid");
+  return `
+    ${core.length ? `<div class="res-why-label">target these</div><div class="seg-row">${core.map(chip).join("")}</div>` : ""}
+    ${avoid.length ? `<div class="res-why-label">message repels</div><div class="seg-row">${avoid.map(chip).join("")}</div>` : ""}`;
+}
+
+// copy the ad-platform targeting spec for a completed test to the clipboard
+async function copyTargetingSpec(pollId, btn) {
+  try {
+    const spec = await api.getExport(pollId);
+    await navigator.clipboard.writeText(JSON.stringify(spec, null, 2));
+    if (btn) btn.textContent = "copied ✓";
+    toast("Targeting spec copied — paste it into your media plan.");
+  } catch (err) {
+    toast(`Couldn't export the spec: ${err.message}`);
+  }
+}
+
+// single-message campaign report: resonance headline + segments + reasons + export
+function showConsumerResults(bundle) {
+  const r = bundle.result || {};
+  const pct = Math.round((r.p_yes ?? 0) * 100);
+  const ciLow = Math.round((r.ci_low ?? r.p_yes ?? 0) * 100);
+  const ciHigh = Math.round((r.ci_high ?? r.p_yes ?? 0) * 100);
+  const n = r.n_agents ?? map.agents.length;
+  const rationales = (r.sample_rationales || []).slice(0, 3);
+  const hasCore = (r.segments || []).some((s) => s.kind === "core");
+
+  els.resultCard.innerHTML = `
+    <div class="res-q">${escapeHtml(bundle.message || "")}</div>
+    <div class="res-headline">
+      <span class="res-pct">${pct}<span class="res-pct-sym">%</span></span>
+      <span class="res-verb">resonates</span>
+    </div>
+    <div class="res-bar">
+      <div class="res-bar-yes" style="width:${pct}%"></div>
+      <div class="res-bar-no" style="width:${100 - pct}%"></div>
+    </div>
+    <div class="res-meta">${n.toLocaleString()} synthetic residents · 95% CI ${ciLow}–${ciHigh}% · synthetic-panel estimate</div>
+    ${segmentChips(r.segments)}
+    ${rationales.length ? `<div class="res-why">
+      <div class="res-why-label">what people said</div>
+      <ul>${rationales.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>
+    </div>` : ""}
+    <div class="res-actions">
+      ${hasCore ? `<button id="res-export" class="btn">Copy targeting spec</button>` : ""}
+      <button id="res-again" class="btn btn-primary">Test another</button>
+      <button id="res-dismiss" class="btn">Dismiss</button>
+    </div>
+  `;
+  show(els.resultCard);
+  const exp = $("res-export");
+  if (exp) exp.addEventListener("click", () => copyTargetingSpec(bundle.poll_id, exp));
+  wireResultActions();
+}
+
+// A/B report: ranked variant bars + per-segment winners + export for the winner
+function showAbResults(bundle) {
+  const ranked = bundle.variants
+    .map((v, i) => ({ ...v, i, p: v.result?.p_yes ?? 0 }))
+    .sort((a, b) => b.p - a.p);
+  const rows = ranked.map((v, rank) => {
+    const pct = Math.round(v.p * 100);
+    return `
+      <div class="res-opt${rank === 0 ? " win" : ""}">
+        <div class="res-opt-head">
+          <span class="res-opt-label"><b>${escapeHtml(v.label)}</b> · ${escapeHtml(v.text)}</span>
+          <span class="res-opt-pct">${pct}%</span>
+        </div>
+        <div class="res-opt-track"><div class="res-opt-fill" style="width:${pct}%"></div></div>
+      </div>`;
+  }).join("");
+  // the most decisive demographic splits: biggest lead first, cross-variant only
+  const splits = (bundle.segment_winners || [])
+    .filter((s) => s.winner !== bundle.winner.index)
+    .slice(0, 4)
+    .map((s) => `<li>${escapeHtml(s.group)} (${escapeHtml(s.dimension)}) prefers <b>${escapeHtml(s.winner_label)}</b> at ${Math.round(s.resonance * 100)}%</li>`)
+    .join("");
+  const winnerSegs = bundle.variants[bundle.winner.index]?.result?.segments;
+
+  els.resultCard.innerHTML = `
+    <div class="res-q">A/B test · ${bundle.variants.length} variants · winner: <b>${escapeHtml(bundle.winner.label)}</b></div>
+    <div class="res-options">${rows}</div>
+    <div class="res-meta">${(ranked[0]?.result?.n_agents ?? map.agents.length).toLocaleString()} synthetic residents per variant · synthetic-panel estimate</div>
+    ${splits ? `<div class="res-why">
+      <div class="res-why-label">where the ranking flips</div>
+      <ul>${splits}</ul>
+    </div>` : ""}
+    ${segmentChips(winnerSegs)}
+    <div class="res-actions">
+      <button id="res-export" class="btn">Copy targeting spec</button>
+      <button id="res-again" class="btn btn-primary">Test another</button>
+      <button id="res-dismiss" class="btn">Dismiss</button>
+    </div>
+  `;
+  show(els.resultCard);
+  const exp = $("res-export");
+  if (exp) exp.addEventListener("click", () => copyTargetingSpec(bundle.poll_id, exp));
   wireResultActions();
 }
 

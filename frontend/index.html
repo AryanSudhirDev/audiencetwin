@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>sim francisco — predict the city</title>
+  <title>audience twin — test your campaign on the whole city</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23141414' d='M12 2l1.8 5L19 9l-5.2 2L12 16l-1.8-5L5 9l5.2-2z'/%3E%3C/svg%3E" />
 
   <!-- fonts: Pixelify Sans (title) · Neue Haas Grotesk Display (body, via Typekit) -->
@@ -76,10 +76,10 @@
             <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2" />
             <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M15 15l4.5 4.5" />
           </svg>
-          <span id="ask-label" class="ask-label">ask</span>
+          <span id="ask-label" class="ask-label">test</span>
           <textarea id="ask-input" class="ask-input" rows="1" autocomplete="off" spellcheck="false"
-                    placeholder="predict anything — e.g. will a Democrat win the 2026 California governor race?"
-                    aria-label="Predict anything"></textarea>
+                    placeholder="paste ad copy to test — or 2–5 tagline variants, one per line (polls & predictions work too)"
+                    aria-label="Test a marketing message"></textarea>
           <kbd class="ask-enter" aria-hidden="true">↵</kbd>
         </div>
         <button id="info-btn" class="info-btn" aria-label="About sim francisco" title="About">?</button>
@@ -88,18 +88,18 @@
 
     <!-- about card (opened by the ? button) -->
     <div id="about-scrim" class="about-scrim hidden"></div>
-    <div id="about" class="about hidden" role="dialog" aria-modal="true" aria-label="About sim francisco">
+    <div id="about" class="about hidden" role="dialog" aria-modal="true" aria-label="About audience twin">
       <button id="about-close" class="about-close" aria-label="Close">×</button>
-      <div class="about-title">sim francisco</div>
-      <div class="about-sub">simulate and predict our golden city and beyond</div>
+      <div class="about-title">audience twin</div>
+      <div class="about-sub">test your campaign on the whole city — before spending a dollar</div>
 
       <div class="about-h">The pitch</div>
-      <p>What if you could predict how your customers responded to releases before they went out into the real world? Or if you could get a signal on who will win an election?</p>
-      <p>We simulated the population of San Francisco distributed across real US Census data and achieved near-parity with these types of real-world events.</p>
-      <p>It now spans <b>five US cities</b> — San Francisco plus <b>neu york</b> (New York City), <b>synth la</b> (Los Angeles), <b>cybercago</b> (Chicago), and <b>simami</b> (Miami) — each its own Census-sampled population. Switch between them from the title in the top-left.</p>
+      <p>Every campaign launch is a bet placed blind: the copy that survives the conference room meets the real market only after the budget is spent. AudienceTwin lets you place the bet on a rehearsal city first.</p>
+      <p>Paste ad copy, a tagline, or a launch announcement, and a synthetic population — sampled from <b>real US Census microdata</b>, weighted like a proper survey — reacts to it: overall resonance with confidence intervals, who it lands with and who it repels (with their reasons), and an exportable ad-platform targeting spec for the segments that responded. Paste several variants, one per line, to run an instant A/B test.</p>
+      <p>It spans <b>five US cities</b> — San Francisco plus <b>neu york</b>, <b>synth la</b>, <b>cybercago</b>, and <b>simami</b> — each its own Census-sampled population. Switch from the title in the top-left. Nobody is tracked: there is no user data here at all, just public census statistics brought to life.</p>
 
-      <div class="about-h">Historically predictive</div>
-      <p>How do we know if our simulation of SF is accurate? The honest test needs a model whose knowledge cutoff <i>predates</i> the event, so it can't have just memorized the outcome. The older Claude models with a 2023 cutoff have since been <b>retired</b> — so for this leakage-free backtest we ran <b>GPT-4o</b> (knowledge cutoff <b>October 2023</b>) and asked the twin city to predict results it had never seen. (The live app you're using runs the current <b>Claude Sonnet 4.6</b>.)</p>
+      <div class="about-h">Why trust it</div>
+      <p>The engine is forked from <a href="https://github.com/tejasprabhune/simfrancisco" target="_blank" rel="noopener noreferrer"><b>sim francisco</b></a>, which backtested real 2024 elections leakage-free — using <b>GPT-4o</b> (knowledge cutoff October 2023) to predict outcomes it had never seen.</p>
 
       <div class="about-ex">
         <div class="about-ex-title"><i>2024 Presidency</i></div>
@@ -109,16 +109,14 @@
 
       <div class="about-ex">
         <div class="about-ex-title"><i>March 2024 · Proposition A</i></div>
-        <div class="about-ex-q">There's a measure on your March ballot, Proposition A, that would let the City borrow up to $300 million through general obligation bonds to build and preserve affordable housing — for low-income families, seniors, and working residents. It's backed by Mayor Breed and would need a two-thirds supermajority to pass. Are you voting yes or no?</div>
+        <div class="about-ex-q">A $300M affordable-housing bond backed by Mayor Breed, needing a two-thirds supermajority — yes or no?</div>
         <div class="about-ex-nums"><span class="actual">Actual: 70.38% yes</span><span class="pred">Predicted: 70% yes</span></div>
       </div>
 
-      <div class="about-h">The future</div>
-      <p>All of decision-making is predicated on our understanding of causality. How will the choices we make influence the world? How will people react?</p>
-      <p>To enable (first) SF, and then the world, to understand the causal nature of reality, we present <span class="about-name">sim francisco</span>.</p>
+      <p>The same harness now backtests <b>marketing outcomes</b> the model's cutoff predates — brand-recovery, product-adoption, and value-promotion questions scored against what actually happened (<code>rubric_marketing.yaml</code> in the repo). Estimates are synthetic-panel analysis, not real-user data — treat them as a rehearsal, and validate with a holdout before spend.</p>
 
       <div class="about-credit">
-        Built by <a href="https://tejasprabhune.github.io" target="_blank" rel="noopener noreferrer"><b>Tejas Prabhune</b></a> and <a href="https://tanmayi2.github.io/" target="_blank" rel="noopener noreferrer"><b>Tanmayi Dasari</b></a> · 2nd place, <b>Claude Build Day</b> (June 13, 2026).
+        AudienceTwin is a fork of <a href="https://github.com/tejasprabhune/simfrancisco" target="_blank" rel="noopener noreferrer"><b>sim francisco</b></a> by <a href="https://tejasprabhune.github.io" target="_blank" rel="noopener noreferrer"><b>Tejas Prabhune</b></a> and <a href="https://tanmayi2.github.io/" target="_blank" rel="noopener noreferrer"><b>Tanmayi Dasari</b></a> (2nd place, Claude Build Day, June 2026).
       </div>
     </div>
 

@@ -45,7 +45,7 @@ pub async fn parse_question(
     city: &str,
     raw: &str,
     model: Model,
-) -> ParsedQuestion {
+) -> anyhow::Result<ParsedQuestion> {
     let sys = format!(
         "You are a question router for a synthetic-population opinion + market-research simulator for {city}. \
 The simulator polls a demographically-accurate panel of {city} residents and supports four framings:\n\
@@ -69,11 +69,11 @@ or {{\"supported\":false,\"reason\":\"...\",\"examples\":[\"...\",\"...\"]}}"
     );
     let user = format!("City: {city}\nUser question: {raw}");
     match client.complete(model, &sys, &user, 700).await {
-        Ok(text) => from_json(&text, city),
-        Err(_) => ParsedQuestion::unsupported(
-            "The router could not reach the model to parse this question.",
-            default_examples(city),
-        ),
+        Ok(text) => Ok(from_json(&text, city)),
+        // Model unreachable is NOT "unsupported" — surface it as an error so the
+        // caller (the API handler → frontend) can fall back to heuristic framing
+        // instead of dead-ending the user at a "try rephrasing" card.
+        Err(e) => Err(anyhow::anyhow!("question router unavailable: {e}")),
     }
 }
 

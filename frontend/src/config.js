@@ -1,9 +1,13 @@
 // ─────────────────────────────────────────────────────────────────────────
-// SimFrancisco · pixel-map frontend · configuration
+// AudienceTwin · pixel-map frontend · configuration
 // ─────────────────────────────────────────────────────────────────────────
 
 // Backend (see ../INTEGRATION.md). CORS is wide-open, so browser fetch works.
-export const BASE = "https://sf-digital-twin-tp.fly.dev";
+// When the frontend itself is served from localhost, use the local backend —
+// the deployed simfrancisco API predates the AudienceTwin endpoints.
+export const BASE = ["localhost", "127.0.0.1"].includes(location.hostname)
+  ? "http://localhost:8080"
+  : "https://sf-digital-twin-tp.fly.dev";
 
 // Synthetic population to spin up on load. 5,000 agents → a denser, more diverse
 // crowd; poll latency stays bounded because agents are clustered into ≤160 archetypes

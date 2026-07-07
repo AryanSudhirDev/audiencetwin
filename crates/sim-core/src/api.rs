@@ -974,8 +974,14 @@ async fn parse_question_handler(
         .map(|r| r.profile.prompt_name.clone())
         .unwrap_or_else(|| "this city".to_string());
     let model = Model::parse(req.get("model").and_then(|x| x.as_str()).unwrap_or("claude-sonnet-4-6"));
-    let parsed = crate::parse::parse_question(&st.client, &name, &raw, model).await;
-    Json(json!(parsed)).into_response()
+    match crate::parse::parse_question(&st.client, &name, &raw, model).await {
+        Ok(parsed) => Json(json!(parsed)).into_response(),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": format!("{e}")})),
+        )
+            .into_response(),
+    }
 }
 
 /// Recent news for a city (the frontend news bubble) + the served knowledge date.

@@ -521,3 +521,14 @@ body {
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+
+/* ── AudienceTwin: audience segment chips (campaign report cards) ── */
+.seg-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.seg-chip {
+  font-size: 11.5px; font-weight: 600; line-height: 1.35;
+  padding: 4px 9px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid rgba(20, 20, 20, 0.14); color: var(--ink);
+  background: rgba(255, 255, 255, 0.55);
+}
+.seg-chip.core { border-color: rgba(46, 155, 78, 0.45); background: rgba(46, 155, 78, 0.12); }
+.seg-chip.avoid { border-color: rgba(192, 53, 47, 0.4); background: rgba(192, 53, 47, 0.1); }

@@ -107,6 +107,30 @@ export const poll = (branchId, payload, signal) =>
     signal,
   });
 
+// Test one marketing message on the synthetic market (Consumer framing).
+// Returns { poll_id, kind:"test-message", result: {p_yes, ci_*, breakdowns, segments, ...} }.
+export const testMessage = (branchId, payload, signal) =>
+  req(`/branches/${encodeURIComponent(branchId)}/test-message`, {
+    method: "POST",
+    body: payload,
+    timeout: 180000,
+    signal,
+  });
+
+// A/B/n test 2-5 message variants. Returns { poll_id, kind:"ab-test", variants,
+// winner:{index,label,text,p_yes}, segment_winners }.
+export const abTest = (branchId, payload, signal) =>
+  req(`/branches/${encodeURIComponent(branchId)}/ab-test`, {
+    method: "POST",
+    body: payload,
+    timeout: 240000,
+    signal,
+  });
+
+// Ad-platform-ready targeting spec for a completed message test.
+export const getExport = (pollId) =>
+  req(`/polls/${encodeURIComponent(pollId)}/export`, { timeout: 15000 });
+
 export const deleteBranch = (branchId) =>
   req(`/branches/${encodeURIComponent(branchId)}`, { method: "DELETE", timeout: 15000 })
     .catch(() => {}); // best-effort cleanup
