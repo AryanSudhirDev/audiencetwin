@@ -325,17 +325,36 @@ export class SFMap {
     return this.landMask[y * this.imgW + x] === 1;
   }
 
-  // nearest land pixel via an outward spiral (most agents are already on land)
+  // nearest land pixel via an outward spiral (most agents are already on land).
+  // The projection the backend places with and this frontend's land mask disagree
+  // slightly near coastlines, so a whole strip of residents can need snapping —
+  // scattering the landing point over nearby land keeps them from piling into a
+  // single overexposed shoreline pixel.
   _snapToLand(wx, wy) {
     if (this._isLand(wx, wy)) return { x: wx, y: wy };
+    const phase = Math.random() * Math.PI * 2;   // per-agent angular phase: no shared spokes
     for (let r = 2; r <= 260; r += 2) {
       for (let a = 0; a < 16; a++) {
-        const ang = (a / 16) * Math.PI * 2;
+        const ang = phase + (a / 16) * Math.PI * 2;
         const nx = wx + Math.cos(ang) * r, ny = wy + Math.sin(ang) * r;
-        if (this._isLand(nx, ny)) return { x: nx, y: ny };
+        if (this._isLand(nx, ny)) return this._scatterInland(nx, ny);
       }
     }
     return { x: this.imgW / 2, y: this.imgH / 2 };
+  }
+
+  // spread a snapped landing point over nearby land (biased away from the shore)
+  _scatterInland(x, y) {
+    for (let t = 0; t < 24; t++) {
+      const r = 8 + Math.random() * 85;
+      const ang = Math.random() * Math.PI * 2;
+      const nx = x + Math.cos(ang) * r, ny = y + Math.sin(ang) * r;
+      // require a little land margin so scattered agents sit inland, not on the edge
+      if (this._isLand(nx, ny) && this._isLand(nx + 4, ny) && this._isLand(nx - 4, ny) && this._isLand(nx, ny + 4) && this._isLand(nx, ny - 4)) {
+        return { x: nx, y: ny };
+      }
+    }
+    return { x, y };
   }
 
   // ── camera ───────────────────────────────────────────────────────────────

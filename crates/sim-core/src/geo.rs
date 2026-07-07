@@ -196,9 +196,31 @@ impl TilesDb {
     /// Sample a walkable cell near a PUMA's grid centroid `(chunk_cx, chunk_cy, radius)`
     /// (supplied by the city profile, so this stays city-agnostic).
     pub fn sample_residential_cell(&self, centroid: (i64, i64, i64), rng: &mut impl Rng) -> Cell {
+        if let Some(c) = self.try_sample_residential_cell(centroid, rng, 400) {
+            return c;
+        }
+        // fallback: spiral out from the square's center
+        let (ccx, ccy, _) = centroid;
+        let cpc = self.manifest.cells_per_chunk;
+        self.nearest_walkable(Cell::new(
+            (ccx * cpc + cpc / 2).clamp(0, self.manifest.cells_x - 1),
+            (ccy * cpc + cpc / 2).clamp(0, self.manifest.cells_y - 1),
+        ))
+        .unwrap_or(Cell::new(self.manifest.cells_x / 2, self.manifest.cells_y / 2))
+    }
+
+    /// Rejection-sample only — no expensive spiral fallback. Lets callers with
+    /// several candidate squares (waterfront PUMAs) fail fast on a mostly-water
+    /// square and retry a land-heavy one instead of paying the spiral per agent.
+    pub fn try_sample_residential_cell(
+        &self,
+        centroid: (i64, i64, i64),
+        rng: &mut impl Rng,
+        attempts: usize,
+    ) -> Option<Cell> {
         let (ccx, ccy, radius) = centroid;
         let cpc = self.manifest.cells_per_chunk;
-        for _ in 0..400 {
+        for _ in 0..attempts {
             let dcx = rng.gen_range(-radius..=radius);
             let dcy = rng.gen_range(-radius..=radius);
             let cx = (ccx + dcx).clamp(0, self.manifest.chunks_x - 1);
@@ -209,16 +231,11 @@ impl TilesDb {
             // prefer low-penalty walkable cells (roads/sidewalks/plazas)
             if let Some(sc) = self.step_cost(cell) {
                 if sc <= 3 {
-                    return cell;
+                    return Some(cell);
                 }
             }
         }
-        // fallback: spiral out from city center
-        self.nearest_walkable(Cell::new(
-            (ccx * cpc + cpc / 2).clamp(0, self.manifest.cells_x - 1),
-            (ccy * cpc + cpc / 2).clamp(0, self.manifest.cells_y - 1),
-        ))
-        .unwrap_or(Cell::new(self.manifest.cells_x / 2, self.manifest.cells_y / 2))
+        None
     }
 
     pub fn nearest_walkable(&self, c: Cell) -> Option<Cell> {

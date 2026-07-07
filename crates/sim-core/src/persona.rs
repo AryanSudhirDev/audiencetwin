@@ -151,7 +151,18 @@ fn make_agent(
     let mut persona = build_persona_prose(&rec, &name, &occupation, &neighborhood, religion, religiosity, homeowner, &values, profile);
 
     let (home, work) = if let Some(t) = tiles {
-        let home = t.sample_residential_cell(profile.centroid(rec.puma), rng);
+        // A PUMA may list several placement squares (their union approximates the
+        // real polygon); pick one uniformly. Waterfront squares are mostly ocean,
+        // so a failed rejection-sample falls back to the PUMA's FIRST (land-heavy)
+        // square — cheap — rather than the per-agent nearest-walkable spiral.
+        let squares = profile.centroids_for(rec.puma);
+        let home = if squares.len() > 1 {
+            let sq = squares[rng.gen_range(0..squares.len())];
+            t.try_sample_residential_cell(sq, rng, 200)
+                .unwrap_or_else(|| t.sample_residential_cell(squares[0], rng))
+        } else {
+            t.sample_residential_cell(squares[0], rng)
+        };
         let work = if rec.employed() {
             Some(sample_work_cell(t, &rec, rng, profile))
         } else {

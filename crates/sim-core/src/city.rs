@@ -115,6 +115,20 @@ impl CityProfile {
             .unwrap_or((33, 30, 12))
     }
 
+    /// ALL placement squares for a PUMA. A single hand-placed square can't cover an
+    /// irregular PUMA polygon (that's what left seam-gaps on the map — e.g. SF's
+    /// Mission Bay / eastern waterfront); listing several entries under the same
+    /// PUMA lets their union approximate the real footprint.
+    pub fn centroids_for(&self, puma: u32) -> Vec<(i64, i64, i64)> {
+        let v: Vec<(i64, i64, i64)> = self
+            .centroids
+            .iter()
+            .filter(|c| c.puma == puma)
+            .map(|c| (c.cx, c.cy, c.radius))
+            .collect();
+        if v.is_empty() { vec![(33, 30, 12)] } else { v }
+    }
+
     /// Vote-framing system prompt. The SF assembly is byte-identical to the original
     /// hand-tuned prompt (prompt_name="San Francisco" + the SF vote_facts).
     pub fn vote_prompt(&self) -> String {
@@ -202,9 +216,11 @@ Use ONLY knowledge available on the given date. Respond with STRICT JSON only, n
             .collect(),
             centroids: [
                 (7507, 48, 44, 8),
+                (7507, 55, 46, 6),   // Hunters Point / far-SE waterfront (east of the main square)
                 (7508, 14, 18, 8),
                 (7509, 44, 14, 6),
                 (7510, 40, 28, 7),
+                (7510, 51, 27, 6),   // Mission Bay / Dogpatch / eastern waterfront (seam-gap fix)
                 (7511, 34, 38, 7),
                 (7512, 16, 38, 9),
                 (7513, 28, 48, 8),
